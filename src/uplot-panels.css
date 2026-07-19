@@ -1,0 +1,219 @@
+/*
+ * Essential uPlot 1.6.x structural styles, included so the optional adapter
+ * renders correctly when consumers import only plot3d-lite/uplot-panels.css.
+ * uPlot is MIT licensed; see demo/vendor/uPlot-LICENSE.
+ */
+.uplot,
+.uplot *,
+.uplot *::before,
+.uplot *::after {
+  box-sizing: border-box;
+}
+
+.uplot {
+  width: min-content;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  line-height: 1.5;
+}
+
+.u-title {
+  text-align: center;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.u-wrap {
+  position: relative;
+  user-select: none;
+}
+
+.u-over,
+.u-under,
+.u-axis {
+  position: absolute;
+}
+
+.u-under {
+  overflow: hidden;
+}
+
+.uplot canvas {
+  display: block;
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.u-legend {
+  margin: auto;
+  text-align: center;
+  font-size: 14px;
+}
+
+.u-inline {
+  display: block;
+}
+
+.u-inline * {
+  display: inline-block;
+}
+
+.u-select {
+  position: absolute;
+  pointer-events: none;
+  background: rgb(0 0 0 / 7%);
+}
+
+.u-cursor-x,
+.u-cursor-y,
+.u-cursor-pt {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.u-hz .u-cursor-x,
+.u-vt .u-cursor-y {
+  height: 100%;
+  border-right: 1px dashed #607d8b;
+}
+
+.u-hz .u-cursor-y,
+.u-vt .u-cursor-x {
+  width: 100%;
+  border-bottom: 1px dashed #607d8b;
+}
+
+.u-cursor-pt {
+  border: 0 solid;
+  border-radius: 50%;
+  background-clip: padding-box !important;
+}
+
+.u-axis.u-off,
+.u-select.u-off,
+.u-cursor-x.u-off,
+.u-cursor-y.u-off,
+.u-cursor-pt.u-off {
+  display: none;
+}
+
+.plot3d-uplot-panels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  align-items: stretch;
+  grid-auto-rows: var(--plot3d-uplot-panel-height, 280px);
+  font-family: system-ui, sans-serif;
+}
+
+.plot3d-uplot-panels__panel {
+  min-width: 0;
+  height: var(--plot3d-uplot-panel-height, 280px);
+  min-height: 240px;
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--plot3d-border, #cbd5e1);
+  border-radius: 8px;
+  background: var(--plot3d-panel, #ffffff);
+}
+
+
+.plot3d-uplot-panels__title {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 5px 10px 3px;
+  color: var(--plot3d-text, #111827);
+  text-align: center;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.plot3d-uplot-panels__mount {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.plot3d-uplot-panels .uplot {
+  display: block;
+  max-width: 100%;
+  width: 100%;
+}
+
+.plot3d-uplot-panels__error {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 240px;
+  padding: 16px;
+  color: var(--plot3d-text, #111827);
+  text-align: center;
+}
+
+@media (max-width: 800px) {
+  .plot3d-uplot-panels {
+    grid-template-columns: 1fr;
+  }
+}
+
+/*
+ * The adapter owns one snapped, linked cursor. uPlot's raw pointer cursor is
+ * still used for input and drag calculations, but its visuals stay hidden so
+ * the two positions cannot alternate or flicker.
+ */
+.plot3d-uplot-panels .u-cursor-x,
+.plot3d-uplot-panels .u-cursor-y,
+.plot3d-uplot-panels .u-cursor-pt {
+  display: none !important;
+}
+
+.plot3d-uplot-linked-cursor,
+.plot3d-uplot-linked-cursor__point {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 20;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.plot3d-uplot-linked-cursor--vertical {
+  width: 0;
+  height: 100%;
+  border-left: 1px dashed var(--plot3d-accent, #2563eb);
+}
+
+.plot3d-uplot-linked-cursor--horizontal {
+  width: 100%;
+  height: 0;
+  border-top: 1px dashed var(--plot3d-accent, #2563eb);
+}
+
+.plot3d-uplot-linked-cursor__point {
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--plot3d-panel, #ffffff);
+  border-radius: 50%;
+  background: var(--plot3d-accent, #2563eb);
+  box-shadow: 0 0 0 1px var(--plot3d-accent, #2563eb);
+}
+
+.plot3d-uplot-linked-cursor__point--front {
+  background: var(--plot3d-first-slice, #2563eb);
+  box-shadow: 0 0 0 1px var(--plot3d-first-slice, #2563eb);
+}
+
+.plot3d-uplot-linked-cursor__point--right {
+  background: var(--plot3d-second-slice, #b45309);
+  box-shadow: 0 0 0 1px var(--plot3d-second-slice, #b45309);
+}

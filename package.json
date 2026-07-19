@@ -1,0 +1,54 @@
+{
+  "name": "plot3d-lite",
+  "version": "0.8.1",
+  "description": "A Canvas 2D scientific surface inspector with compact point layers, lazy surface relations, and optional uPlot panels.",
+  "type": "module",
+  "sideEffects": [
+    "./src/style.css",
+    "./src/uplot-panels.css"
+  ],
+  "exports": {
+    ".": "./src/index.js",
+    "./style.css": "./src/style.css",
+    "./uplot": "./src/UPlotPanels.js",
+    "./layers": "./src/layers.js",
+    "./uplot-panels.css": "./src/uplot-panels.css"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check src/Plot3D.js && node --check src/UPlotPanels.js && node --check src/layers.js && node --check src/camera.js && node --check src/data.js && node --check src/scales.js && node --check src/colors.js && node --check src/contours.js && node --check demo/demo.js && node --check demo/uplot-demo.js && node --check docs/app.js && node --check docs/app.bundle.js",
+    "bench": "node bench/project.mjs"
+  },
+  "keywords": [
+    "canvas",
+    "3d",
+    "plot",
+    "math",
+    "surface",
+    "axonometric",
+    "visualization",
+    "scientific",
+    "contour",
+    "heatmap",
+    "uplot",
+    "linked-views",
+    "point-cloud",
+    "residuals",
+    "data-layers"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "uplot": ">=1.6.32 <2"
+  },
+  "peerDependenciesMeta": {
+    "uplot": {
+      "optional": true
+    }
+  },
+  "files": [
+    "src",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ]
+}

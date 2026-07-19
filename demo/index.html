@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>plot3d-lite 0.8.1 demo</title>
+  <link rel="stylesheet" href="../src/style.css">
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #eef2f7;
+      color: #17202a;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .page {
+      width: min(1280px, 100%);
+      margin: 0 auto;
+      padding: 18px;
+    }
+    h1 { margin: 0 0 4px; font-size: clamp(1.35rem, 2.5vw, 2rem); }
+    .intro { margin: 0 0 14px; color: #52606d; }
+    .toolbar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 10px;
+      border: 1px solid #cbd5e0;
+      border-radius: 10px;
+      background: #fff;
+    }
+    .group strong { width: 100%; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; color: #52606d; }
+    button, select {
+      min-height: 34px;
+      border: 1px solid #aab7c4;
+      border-radius: 7px;
+      background: #fff;
+      color: inherit;
+      padding: 5px 9px;
+      font: inherit;
+    }
+    button { cursor: pointer; font-weight: 650; }
+    button:hover { border-color: #2563eb; }
+    label { display: inline-flex; align-items: center; gap: 5px; font-size: 0.9rem; }
+    .readouts {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+      font-variant-numeric: tabular-nums;
+      font-size: 0.9rem;
+    }
+    .readouts output {
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #17202a;
+      color: #f7fafc;
+    }
+    #plot {
+      width: 100%;
+      height: min(72vh, 720px);
+      min-height: 430px;
+      border-radius: 12px;
+      box-shadow: 0 12px 34px rgb(15 23 42 / 0.14);
+      --plot3d-panel: #ffffff;
+      --plot3d-text: #17202a;
+      --plot3d-muted: #64748b;
+      --plot3d-border: #cbd5e1;
+      --plot3d-accent: #2563eb;
+      --plot3d-first-slice: #db2777;
+      --plot3d-second-slice: #059669;
+    }
+    .hint { margin: 10px 0 0; color: #52606d; font-size: 0.88rem; }
+    @media (max-width: 640px) {
+      .page { padding: 10px; }
+      #plot { height: 700px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <h1>plot3d-lite 0.8.1</h1>
+    <p class="intro">Dependency-free Canvas 2D surface inspection with discrete axonometric views and linked CAD-like panels. — <a href="./uplot.html">open the Option B uPlot-panel demo</a>.</p>
+
+    <section class="toolbar" aria-label="Plot controls">
+      <div class="group">
+        <strong>Camera steps</strong>
+        <button type="button" data-axis="pitch" data-direction="1">W</button>
+        <button type="button" data-axis="pitch" data-direction="-1">S</button>
+        <button type="button" data-axis="yaw" data-direction="-1">A</button>
+        <button type="button" data-axis="yaw" data-direction="1">D</button>
+        <button type="button" data-axis="roll" data-direction="-1">Q</button>
+        <button type="button" data-axis="roll" data-direction="1">E</button>
+      </div>
+
+      <div class="group">
+        <strong>Exact camera</strong>
+        <label>Yaw <select id="yaw"></select></label>
+        <label>Pitch <select id="pitch"></select></label>
+        <label>Roll <select id="roll"></select></label>
+      </div>
+
+      <div class="group">
+        <strong>Linked panels</strong>
+        <label><input id="front" type="checkbox" checked> Front</label>
+        <label><input id="right" type="checkbox" checked> Right</label>
+        <label><input id="top" type="checkbox" checked> Top</label>
+        <label><input id="colorBar" type="checkbox" checked> z color bar</label>
+        <button id="resetView" type="button">Reset 2D view</button>
+      </div>
+
+      <div class="group">
+        <strong>Scientific layers</strong>
+        <label>Color map
+          <select id="colorScheme">
+            <option value="viridis">Viridis</option>
+            <option value="plasma">Plasma</option>
+            <option value="coolwarm">Cool–warm</option>
+            <option value="grayscale">Grayscale</option>
+          </select>
+        </label>
+        <label><input id="contours" type="checkbox" checked> Top contours</label>
+        <label><input id="mainContours" type="checkbox"> 3D contours</label>
+        <label>Surface budget
+          <select id="surfaceBudget">
+            <option value="10000">10k cells</option>
+            <option value="50000" selected>50k cells</option>
+            <option value="200000">200k cells</option>
+          </select>
+        </label>
+        <button id="exportImage" type="button">Export PNG</button>
+      </div>
+    </section>
+
+    <section class="readouts" aria-label="Current values">
+      <output id="cameraReadout"></output>
+      <output id="cursorReadout"></output>
+      <output id="memoryReadout"></output>
+      <output id="renderReadout"></output>
+      <output id="viewReadout"></output>
+    </section>
+
+    <div id="plot" aria-label="Interactive three-dimensional mathematical surface"></div>
+    <p class="hint">Click the plot to focus it. Use W/S, A/D, Q/E, comma, or period. Drag to move the linked cursor. Wheel over a 2D panel to zoom its linked axes, Shift-drag to pan, and double-click to reset that panel.</p>
+  </main>
+  <script type="module" src="./demo.js"></script>
+</body>
+</html>

@@ -1,0 +1,313 @@
+.plot3d-lite {
+  --plot3d-panel: #ffffff;
+  --plot3d-text: #17202a;
+  --plot3d-muted: #718096;
+  --plot3d-border: #cbd5e0;
+  --plot3d-accent: #2563eb;
+  --plot3d-first-slice: #db2777;
+  --plot3d-second-slice: #059669;
+
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 360px;
+  overflow: hidden;
+  outline: none;
+  background: var(--plot3d-panel);
+  color: var(--plot3d-text);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.plot3d-lite:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--plot3d-accent);
+}
+
+.plot3d-lite__base,
+.plot3d-lite__overlay {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.plot3d-lite__overlay {
+  touch-action: none;
+  cursor: crosshair;
+}
+
+/*
+ * Essential uPlot 1.6.x structural styles, included so the optional adapter
+ * renders correctly when consumers import only plot3d-lite/uplot-panels.css.
+ * uPlot is MIT licensed; see demo/vendor/uPlot-LICENSE.
+ */
+.uplot,
+.uplot *,
+.uplot *::before,
+.uplot *::after {
+  box-sizing: border-box;
+}
+
+.uplot {
+  width: min-content;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  line-height: 1.5;
+}
+
+.u-title {
+  text-align: center;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.u-wrap {
+  position: relative;
+  user-select: none;
+}
+
+.u-over,
+.u-under,
+.u-axis {
+  position: absolute;
+}
+
+.u-under {
+  overflow: hidden;
+}
+
+.uplot canvas {
+  display: block;
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.u-legend {
+  margin: auto;
+  text-align: center;
+  font-size: 14px;
+}
+
+.u-inline {
+  display: block;
+}
+
+.u-inline * {
+  display: inline-block;
+}
+
+.u-select {
+  position: absolute;
+  pointer-events: none;
+  background: rgb(0 0 0 / 7%);
+}
+
+.u-cursor-x,
+.u-cursor-y,
+.u-cursor-pt {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.u-hz .u-cursor-x,
+.u-vt .u-cursor-y {
+  height: 100%;
+  border-right: 1px dashed #607d8b;
+}
+
+.u-hz .u-cursor-y,
+.u-vt .u-cursor-x {
+  width: 100%;
+  border-bottom: 1px dashed #607d8b;
+}
+
+.u-cursor-pt {
+  border: 0 solid;
+  border-radius: 50%;
+  background-clip: padding-box !important;
+}
+
+.u-axis.u-off,
+.u-select.u-off,
+.u-cursor-x.u-off,
+.u-cursor-y.u-off,
+.u-cursor-pt.u-off {
+  display: none;
+}
+
+.plot3d-uplot-panels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  align-items: stretch;
+  grid-auto-rows: var(--plot3d-uplot-panel-height, 280px);
+  font-family: system-ui, sans-serif;
+}
+
+.plot3d-uplot-panels__panel {
+  min-width: 0;
+  height: var(--plot3d-uplot-panel-height, 280px);
+  min-height: 240px;
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--plot3d-border, #cbd5e1);
+  border-radius: 8px;
+  background: var(--plot3d-panel, #ffffff);
+}
+
+
+.plot3d-uplot-panels__title {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 5px 10px 3px;
+  color: var(--plot3d-text, #111827);
+  text-align: center;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.plot3d-uplot-panels__mount {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.plot3d-uplot-panels .uplot {
+  display: block;
+  max-width: 100%;
+  width: 100%;
+}
+
+.plot3d-uplot-panels__error {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 240px;
+  padding: 16px;
+  color: var(--plot3d-text, #111827);
+  text-align: center;
+}
+
+@media (max-width: 800px) {
+  .plot3d-uplot-panels {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+* { box-sizing: border-box; }
+:root { color-scheme: light; }
+body { margin: 0; background: #eef2f7; color: #17202a; font-family: system-ui, sans-serif; }
+.plot3d-demo-shell { width: min(1380px, 100%); margin: 0 auto; padding: max(18px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); }
+.plot3d-demo-header { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
+.plot3d-demo-header h1 { margin: 0 0 4px; font-size: clamp(1.35rem, 2.5vw, 2rem); }
+.plot3d-demo-header p { margin: 0; color: #52606d; }
+.plot3d-demo-runtime { flex: 0 0 auto; border-radius: 999px; background: #dbeafe; color: #1e3a8a; padding: 5px 9px; font-size: .82rem; font-weight: 700; }
+.plot3d-demo-runtime[data-error="true"] { background: #fee2e2; color: #991b1b; }
+.plot3d-demo-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 10px; }
+.plot3d-demo-toolbar button, .plot3d-demo-toolbar select { min-height: 36px; border: 1px solid #aab7c4; border-radius: 7px; background: #fff; padding: 5px 9px; font: inherit; }
+.plot3d-demo-toolbar label { display: inline-flex; align-items: center; gap: 6px; }
+.plot3d-demo-status-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; width: 100%; }
+.plot3d-demo-status-card { min-width: 0; min-height: 66px; display: grid; align-content: center; gap: 3px; padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 9px; background: #17202a; color: #f7fafc; }
+.plot3d-demo-status-card span { color: #a9c1d6; font-size: .78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.plot3d-demo-status-card strong { min-width: 0; overflow-wrap: anywhere; font-size: .92rem; font-variant-numeric: tabular-nums; }
+.plot3d-demo-workspace { display: grid; grid-template-columns: minmax(340px, 1.15fr) minmax(480px, 1fr); gap: 12px; align-items: start; }
+#plot { height: 936px; min-height: 520px; border-radius: 10px; overflow: hidden; --plot3d-first-slice: #db2777; --plot3d-second-slice: #059669; }
+#panels { min-width: 0; width: 100%; }
+#panels .plot3d-uplot-panels { grid-template-columns: 1fr; --plot3d-uplot-panel-height: 304px; }
+#panels .plot3d-uplot-panels__panel { height: 304px; min-height: 304px; }
+.plot3d-demo-hint { color: #52606d; font-size: .9rem; }
+@media (max-width: 980px) {
+  .plot3d-demo-workspace { grid-template-columns: 1fr; }
+  #plot { height: 520px; }
+}
+@media (max-width: 720px) {
+  .plot3d-demo-header { display: block; }
+  .plot3d-demo-runtime { display: inline-block; margin-top: 8px; }
+  .plot3d-demo-status-grid { grid-template-columns: 1fr; }
+  .plot3d-demo-status-card { min-height: 58px; }
+}
+
+.plot3d-demo-static { display: grid; gap: 10px; margin-top: 2px; }
+.plot3d-demo-static__message { display: grid; gap: 3px; padding: 11px 13px; border: 1px solid #bfdbfe; border-radius: 10px; background: #eff6ff; color: #1e3a8a; }
+.plot3d-demo-static__message span { color: #334e68; font-size: .9rem; }
+.plot3d-demo-static img { display: block; width: min(100%, 756px); height: auto; margin: 0 auto; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; }
+[hidden] { display: none !important; }
+
+
+/* One canonical linked cursor; uPlot's raw pointer graphics stay hidden. */
+.plot3d-uplot-panels .u-cursor-x,
+.plot3d-uplot-panels .u-cursor-y,
+.plot3d-uplot-panels .u-cursor-pt {
+  display: none !important;
+}
+.plot3d-uplot-linked-cursor,
+.plot3d-uplot-linked-cursor__point {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 20;
+  pointer-events: none;
+  will-change: transform;
+}
+.plot3d-uplot-linked-cursor--vertical {
+  width: 0;
+  height: 100%;
+  border-left: 1px dashed var(--plot3d-accent, #2563eb);
+}
+.plot3d-uplot-linked-cursor--horizontal {
+  width: 100%;
+  height: 0;
+  border-top: 1px dashed var(--plot3d-accent, #2563eb);
+}
+.plot3d-uplot-linked-cursor__point {
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--plot3d-panel, #ffffff);
+  border-radius: 50%;
+  background: var(--plot3d-accent, #2563eb);
+  box-shadow: 0 0 0 1px var(--plot3d-accent, #2563eb);
+}
+.plot3d-uplot-linked-cursor__point--front {
+  background: var(--plot3d-first-slice, #2563eb);
+  box-shadow: 0 0 0 1px var(--plot3d-first-slice, #2563eb);
+}
+.plot3d-uplot-linked-cursor__point--right {
+  background: var(--plot3d-second-slice, #b45309);
+  box-shadow: 0 0 0 1px var(--plot3d-second-slice, #b45309);
+}
+
+.plot3d-demo-inline-preview {
+  display: block;
+  width: min(100%, 1120px);
+  height: auto;
+  margin: 0 auto;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.plot3d-demo-workspace[aria-busy="true"] {
+  opacity: 0.001;
+  position: absolute;
+  left: -100000px;
+  width: min(1380px, calc(100vw - 36px));
+  pointer-events: none;
+}
+
+.plot3d-demo-ready .plot3d-demo-workspace {
+  opacity: 1;
+  position: static;
+  width: auto;
+  pointer-events: auto;
+}
