@@ -1,6 +1,8 @@
 import {
   createCameraBasis,
+  normalizeAngle15,
   normalizeAngle45,
+  stepAngle15,
   stepAngle45,
 } from "./camera.js";
 import { normalizeGrid, sampleFunction } from "./data.js";
@@ -218,8 +220,8 @@ export default class Plot3D {
     }
 
     this.camera = {
-      yaw: normalizeAngle45(options.camera?.yaw ?? DEFAULT_CAMERA.yaw),
-      pitch: normalizeAngle45(options.camera?.pitch ?? DEFAULT_CAMERA.pitch),
+      yaw: normalizeAngle15(options.camera?.yaw ?? DEFAULT_CAMERA.yaw),
+      pitch: normalizeAngle15(options.camera?.pitch ?? DEFAULT_CAMERA.pitch),
       roll: normalizeAngle45(options.camera?.roll ?? DEFAULT_CAMERA.roll),
     };
     this.panels = {
@@ -549,8 +551,8 @@ export default class Plot3D {
 
   setCamera({ yaw = this.camera.yaw, pitch = this.camera.pitch, roll = this.camera.roll } = {}) {
     const next = {
-      yaw: normalizeAngle45(yaw),
-      pitch: normalizeAngle45(pitch),
+      yaw: normalizeAngle15(yaw),
+      pitch: normalizeAngle15(pitch),
       roll: normalizeAngle45(roll),
     };
     const directionChanged = next.yaw !== this.camera.yaw || next.pitch !== this.camera.pitch;
@@ -569,7 +571,8 @@ export default class Plot3D {
 
   stepCamera(axis, direction) {
     if (!Object.hasOwn(this.camera, axis)) throw new RangeError(`Unknown camera axis: ${axis}`);
-    return this.setCamera({ [axis]: stepAngle45(this.camera[axis], direction) });
+    const step = axis === "roll" ? stepAngle45 : stepAngle15;
+    return this.setCamera({ [axis]: step(this.camera[axis], direction) });
   }
 
   getCamera() {

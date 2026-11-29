@@ -1,28 +1,32 @@
+export const ANGLES_15 = Object.freeze(Array.from({ length: 24 }, (_, i) => i * 15));
 export const ANGLES_45 = Object.freeze([
   0, 45, 90, 135, 180, 225, 270, 315,
 ]);
 
-export function normalizeAngle45(value) {
+function snapAngle(value, increment) {
   if (!Number.isFinite(value)) return 0;
+  return ((Math.round(value / increment) * increment) % 360 + 360) % 360;
+}
 
-  return (
-    ((Math.round(value / 45) * 45) % 360 + 360) % 360
-  );
+export function normalizeAngle15(value) {
+  return snapAngle(value, 15);
+}
+
+export function normalizeAngle45(value) {
+  return snapAngle(value, 45);
+}
+
+export function stepAngle15(value, direction = 1) {
+  return normalizeAngle15(normalizeAngle15(value) + Math.sign(direction || 1) * 15);
 }
 
 export function stepAngle45(value, direction = 1) {
-  const current = normalizeAngle45(value);
-  const index = ANGLES_45.indexOf(current);
-  const step = Math.sign(direction || 1);
-
-  return ANGLES_45[
-    (index + step + ANGLES_45.length) % ANGLES_45.length
-  ];
+  return normalizeAngle45(normalizeAngle45(value) + Math.sign(direction || 1) * 45);
 }
 
 export function createCameraBasis(yawDeg, pitchDeg, rollDeg) {
-  const yaw = normalizeAngle45(yawDeg) * Math.PI / 180;
-  const pitch = normalizeAngle45(pitchDeg) * Math.PI / 180;
+  const yaw = normalizeAngle15(yawDeg) * Math.PI / 180;
+  const pitch = normalizeAngle15(pitchDeg) * Math.PI / 180;
   const roll = normalizeAngle45(rollDeg) * Math.PI / 180;
 
   const sy = Math.sin(yaw);

@@ -1,4 +1,4 @@
-import Plot3D, { ANGLES_45 } from "../src/index.js";
+import Plot3D, { ANGLES_15, ANGLES_45 } from "../src/index.js";
 
 function surface(x, y) {
   return Math.sin(x) * Math.cos(y)
@@ -18,8 +18,9 @@ const selects = {
   roll: document.querySelector("#roll"),
 };
 
-for (const select of Object.values(selects)) {
-  for (const angle of ANGLES_45) {
+for (const [axis, select] of Object.entries(selects)) {
+  const angles = axis === "roll" ? ANGLES_45 : ANGLES_15;
+  for (const angle of angles) {
     const option = document.createElement("option");
     option.value = String(angle);
     option.textContent = angle === 0 ? "0° / 360°" : `${angle}°`;

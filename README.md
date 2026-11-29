@@ -2,7 +2,7 @@
 
 `plot3d-lite` is a dependency-free ES-module library for drawing and interactively inspecting regular mathematical surfaces with Canvas 2D. It retains one active projected camera view, uses typed arrays for hot data, and provides optional linked front, right, and top projections.
 
-The library centers on regular `z = f(x, y)` surfaces, discrete 45° camera steps, linked scientific views, and compact irregular point layers. It uses no WebGL, general scene graph, build step, or mandatory runtime dependency.
+The library centers on regular `z = f(x, y)` surfaces, discrete camera steps, linked scientific views, and compact irregular point layers. It uses no WebGL, general scene graph, build step, or mandatory runtime dependency.
 
 ## Run the demo
 
@@ -90,13 +90,7 @@ z[yIndex * columns + xIndex]
 
 ## Camera API
 
-Yaw, pitch, and roll are always rounded to the nearest 45° and normalized to one of:
-
-```js
-[0, 45, 90, 135, 180, 225, 270, 315]
-```
-
-`360°` is represented as `0°`, not retained as a duplicate state.
+Yaw and pitch snap to the nearest 15°. Roll snaps to the nearest 45°. All angles wrap at 360°.
 
 ```js
 plot.setCamera({ yaw: 90, pitch: 45, roll: 0 });
@@ -112,8 +106,11 @@ The package also exports:
 
 ```js
 import {
+  ANGLES_15,
   ANGLES_45,
+  normalizeAngle15,
   normalizeAngle45,
+  stepAngle15,
   stepAngle45,
   createCameraBasis,
   projectWithBasis,
@@ -132,14 +129,14 @@ Click or focus the plot, then use:
 
 | Key | Action |
 | --- | --- |
-| `A` or `,` | yaw −45° |
-| `D` or `.` | yaw +45° |
-| `W` | pitch +45° |
-| `S` | pitch −45° |
+| `A` or `,` | yaw −15° |
+| `D` or `.` | yaw +15° |
+| `W` | pitch +15° |
+| `S` | pitch −15° |
 | `Q` | roll −45° |
 | `E` | roll +45° |
 
-Every axis wraps between `315°` and `0°`.
+Three WASD presses turn the view by 45°.
 
 ## Cursor API
 

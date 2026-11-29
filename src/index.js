@@ -2,10 +2,13 @@ export { default } from "./Plot3D.js";
 export { default as Plot3D } from "./Plot3D.js";
 
 export {
+  ANGLES_15,
   ANGLES_45,
   createCameraBasis,
+  normalizeAngle15,
   normalizeAngle45,
   projectWithBasis,
+  stepAngle15,
   stepAngle45,
 } from "./camera.js";
 

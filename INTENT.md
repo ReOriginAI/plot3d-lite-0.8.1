@@ -4,7 +4,7 @@ Create a small JavaScript library for drawing and exploring a regular reference 
 
 The primary reference object is `z = f(x, y)`. Domain-neutral point layers represent sampled graphs, measurements, observations, point clouds, or validation data without assigning application-specific meaning.
 
-Use discrete 45-degree yaw, pitch, and roll rather than free drag rotation. Provide optional CAD-like front x-z, right y-z, and top x-y inspectors.
+Use discrete 15-degree yaw and pitch steps and 45-degree roll steps. Provide optional CAD-like front x-z, right y-z, and top x-y inspectors.
 
 The front and right projections show the complete family of reference slices faintly, with the selected slice strongly overlaid. Point layers project into every view through overlay hooks rather than separate uPlot series.
 

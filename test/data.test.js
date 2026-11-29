@@ -427,3 +427,24 @@ test("cell summaries follow nonuniform coordinates, missing samples, and reshape
   assert.equal(plot.cellMeanY.length, Math.ceil(6 / plot.surfaceStride.y));
   plot.destroy();
 });
+
+test("WASD turns the rendered view in 15-degree steps and wraps at zero", async () => {
+  installDOM();
+  const { default: Plot3D } = await import("../src/Plot3D.js");
+  const plot = new Plot3D({ camera: { yaw: 0, pitch: 0 } }, new FakeElement());
+  const press = key => plot.root.listeners.get("keydown")({ key, preventDefault() {} });
+  press("a");
+  press("s");
+  assert.deepEqual(plot.getCamera(), { yaw: 345, pitch: 345, roll: 0 });
+  press("d");
+  press("w");
+  assert.deepEqual(plot.getCamera(), { yaw: 0, pitch: 0, roll: 0 });
+  press("D");
+  press("W");
+  plot.flush();
+  const expected = Math.PI / 12;
+  assert.ok(Math.abs(plot.basis.right[0] + Math.sin(expected)) < 1e-12);
+  assert.ok(Math.abs(plot.basis.forward[2] - Math.sin(expected)) < 1e-12);
+  assert.deepEqual(plot.getCamera(), { yaw: 15, pitch: 15, roll: 0 });
+  plot.destroy();
+});
