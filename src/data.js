@@ -47,6 +47,7 @@ export function normalizeGrid({
   xs,
   ys,
   z,
+  connectRows = false,
   rows = ys?.length,
   columns = xs?.length,
   zMin,
@@ -82,6 +83,7 @@ export function normalizeGrid({
     z,
     rows,
     columns,
+    connectRows,
     zMin: values.zMin,
     zMax: values.zMax,
     xMin: xs[0],
@@ -129,4 +131,37 @@ export function sampleFunction(fn, {
   }
 
   return normalizeGrid({ xs, ys, z, rows, columns });
+}
+
+
+// Stitch consecutive sampled rows in increasing x order. Each step advances
+// one edge, choosing the shorter cross-row diagonal when both are available.
+export function triangulateRows({ rows, columns, xs, z }) {
+  let previous = [];
+  const triangles = [];
+  for (let row = 0; row < rows; row += 1) {
+    const current = [];
+    const offset = row * columns;
+    for (let col = 0; col < columns; col += 1) {
+      if (Number.isFinite(z[offset + col])) current.push(col);
+    }
+    if (previous.length && current.length) {
+      let a = 0;
+      let b = 0;
+      while (a + 1 < previous.length || b + 1 < current.length) {
+        const lower = offset - columns + previous[a];
+        const upper = offset + current[b];
+        if (b + 1 === current.length || (a + 1 < previous.length &&
+          Math.abs(xs[previous[a + 1]] - xs[current[b]]) <= Math.abs(xs[current[b + 1]] - xs[previous[a]]))) {
+          a += 1;
+          triangles.push(lower, offset - columns + previous[a], upper);
+        } else {
+          b += 1;
+          triangles.push(lower, offset + current[b], upper);
+        }
+      }
+    }
+    previous = current;
+  }
+  return Uint32Array.from(triangles);
 }

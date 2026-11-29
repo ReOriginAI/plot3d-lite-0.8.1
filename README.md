@@ -80,6 +80,10 @@ plot.setData({
 });
 ```
 
+For observations with different x samples in each y row, pass `data: { xs, ys, z, connectRows: true }`. Use the sorted union of x values and put `NaN` in unobserved slots. The 3D view stitches adjacent rows with triangles through their finite samples, including across missing x slots. An entirely empty row breaks the surface. Use this mode when connections across those gaps are meaningful. Picking, export, contours and linked panels still use the original sparse grid. This mode retains every triangle independently of the regular-grid cell budget.
+
+[CBRS strike × expiry example](demo/strike-expiry.html) uses the 20 supplied marks at four expiries.
+
 The row-major index is:
 
 ```js

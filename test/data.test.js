@@ -448,3 +448,22 @@ test("WASD turns the rendered view in 15-degree steps and wraps at zero", async 
   assert.deepEqual(plot.getCamera(), { yaw: 15, pitch: 15, roll: 0 });
   plot.destroy();
 });
+
+test("connectRows joins changing strike lists using only observed marks", async () => {
+  installDOM();
+  const { default: Plot3D } = await import("../src/Plot3D.js");
+  const rows = [[92,93,94,95,96], [93,93.5,94,95,96], [92,93,94,95,96], [85,90,95,100,105]];
+  const xs = [...new Set(rows.flat())].sort((a,b) => a-b);
+  const z = rows.flatMap((row, r) => xs.map(x => row.includes(x) ? x + r : NaN));
+  const data = { xs, ys: [0,7,14,20], z };
+  const plot = new Plot3D({ data: { ...data, connectRows: true } }, new FakeElement());
+  assert.equal(plot.cellOrder.length, 24);
+  assert.equal(new Set(plot.triangleIndices).size, 20);
+  for (const i of plot.triangleIndices) assert.ok(Number.isFinite(z[i]));
+  plot.stepCamera("yaw", 1).flush();
+  assert.ok(plot.cellDepth.every(Number.isFinite));
+  plot.setData(data).flush();
+  assert.equal(plot.triangleIndices, null);
+  assert.equal(plot.cellValid.reduce((a,b) => a+b), 4);
+  plot.destroy();
+});

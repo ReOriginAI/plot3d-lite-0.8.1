@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CBRS call marks by strike and expiry</title>
+<link rel="stylesheet" href="../src/style.css">
+<style>body{font:16px system-ui;margin:2vw}#plot{height:70vh}</style>
+<h1>CBRS call marks</h1>
+<p>Strike × expiry × mark. Dots are the 20 supplied quotes. Triangles connect observations between neighboring expiries.</p>
+<div id="plot"></div>
+<script type="module">
+import Plot3D from "../src/index.js";
+const quotes = [
+  ["2026-12-04", [[92,6.5],[93,6.25],[94,5.45],[95,4.8],[96,4.4]]],
+  ["2026-12-11", [[93,8.1],[93.5,7.8],[94,7.6],[95,8.3],[96,6.6]]],
+  ["2026-12-18", [[92,10.2],[93,9.75],[94,10.8],[95,8.65],[96,8.2]]],
+  ["2026-12-24", [[85,16.1],[90,12.35],[95,11.15],[100,7.75],[105,5.75]]],
+];
+const strikes = [...new Set(quotes.flatMap(([, row]) => row.map(([strike]) => strike)))].sort((a,b) => a-b);
+const start = Date.parse(quotes[0][0]);
+const day = 86400000;
+const ys = quotes.map(([expiry]) => (Date.parse(expiry) - start) / day);
+const xs = strikes.map(strike => strike - 95);
+const z = new Float64Array(xs.length * ys.length).fill(NaN);
+const points = [];
+quotes.forEach(([, row], r) => {
+  for (const [strike, mark] of row) {
+    z[r * xs.length + strikes.indexOf(strike)] = mark;
+    points.push({ x: strike - 95, y: ys[r], z: mark });
+  }
+});
+new Plot3D({
+  data: { xs, ys, z, connectRows: true },
+  axes: {
+    x: { label: "Strike", format: x => String(x + 95) },
+    y: { label: "Expiry", format: y => new Date(start + y * day).toISOString().slice(5,10) },
+    z: { label: "Mark" },
+  },
+  panels: { front: false, right: false, top: false },
+  layers: [{ id: "quotes", data: points }],
+}, document.querySelector("#plot"));
+</script>
+</html>

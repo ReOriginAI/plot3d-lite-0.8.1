@@ -5,7 +5,7 @@ import {
   stepAngle15,
   stepAngle45,
 } from "./camera.js";
-import { normalizeGrid, sampleFunction } from "./data.js";
+import { normalizeGrid, sampleFunction, triangulateRows } from "./data.js";
 import {
   colorFromLut,
   createColorLut as buildColorLut,
@@ -840,6 +840,7 @@ export default class Plot3D {
   getGridData({ copy = false } = {}) {
     const clone = (values) => copy ? values.slice() : values;
     return {
+      connectRows: this.grid.connectRows,
       xs: clone(this.grid.xs),
       ys: clone(this.grid.ys),
       z: clone(this.grid.z),
@@ -933,6 +934,7 @@ export default class Plot3D {
       cellValue: this.cellValue.byteLength,
       cellOrder: this.cellOrder.byteLength,
       cellValid: this.cellValid.byteLength,
+      triangleIndices: this.triangleIndices?.byteLength ?? 0,
       pickBucketHeads: this.pickBucketHeads.byteLength,
       pickBucketNext: this.pickBucketNext.byteLength,
       frontXPixels: this.panelGeometry.front?.xPixels?.byteLength ?? 0,
@@ -1428,6 +1430,26 @@ export default class Plot3D {
   }
 
   _prepareSurfaceCells(dataChanged) {
+    if (this.grid.connectRows) {
+      if (!dataChanged && this.triangleIndices) return false;
+      const indices = triangulateRows(this.grid);
+      this.triangleIndices = indices;
+      const count = indices.length / 3;
+      this.cellDepth = new Float32Array(count);
+      this.cellValue = new Float64Array(count);
+      this.cellOrder = new Uint32Array(count);
+      this.cellValid = new Uint8Array(count).fill(1);
+      const { z } = this.grid;
+      for (let i = 0; i < count; i += 1) {
+        const k = i * 3;
+        this.cellValue[i] = (z[indices[k]] + z[indices[k + 1]] + z[indices[k + 2]]) / 3;
+      }
+      this.surfaceStride = { x: 1, y: 1 };
+      this.renderStats.surfaceCells = count;
+      this.renderStats.surfaceStrideX = this.renderStats.surfaceStrideY = 1;
+      return true;
+    }
+    this.triangleIndices = null;
     const cellColumns = Math.max(1, this.grid.columns - 1);
     const cellRows = Math.max(1, this.grid.rows - 1);
     const totalCells = cellColumns * cellRows;
@@ -1535,15 +1557,28 @@ export default class Plot3D {
   _sortCellDepth() {
     // Projection is linear, so the depth of a block's centroid is its mean vertex depth.
     const [fx, fy, fz] = this.basis.forward;
-    let index = 0;
-    for (const y of this.cellMeanY) {
-      const yDepth = y * fy;
-      for (let column = 0; column < this.cellMeanX.length; column += 1) {
-        this.cellDepth[index] = this.cellValid[index]
-          ? this.cellMeanX[column] * fx + yDepth + this.cellValue[index] * fz
-          : -Infinity;
-        this.cellOrder[index] = index;
-        index += 1;
+    if (this.triangleIndices) {
+      const { xs, ys, columns } = this.grid;
+      for (let i = 0; i < this.cellOrder.length; i += 1) {
+        let xyDepth = 0;
+        for (let corner = 0; corner < 3; corner += 1) {
+          const vertex = this.triangleIndices[i * 3 + corner];
+          xyDepth += xs[vertex % columns] * fx + ys[Math.floor(vertex / columns)] * fy;
+        }
+        this.cellDepth[i] = xyDepth / 3 + this.cellValue[i] * fz;
+        this.cellOrder[i] = i;
+      }
+    } else {
+      let index = 0;
+      for (const y of this.cellMeanY) {
+        const yDepth = y * fy;
+        for (let column = 0; column < this.cellMeanX.length; column += 1) {
+          this.cellDepth[index] = this.cellValid[index]
+            ? this.cellMeanX[column] * fx + yDepth + this.cellValue[index] * fz
+            : -Infinity;
+          this.cellOrder[index] = index;
+          index += 1;
+        }
       }
     }
     this.cellOrder.sort((a, b) => this.cellDepth[a] - this.cellDepth[b]);
@@ -1718,6 +1753,29 @@ export default class Plot3D {
     ctx.restore();
   }
 
+  _getUndersideHatch(ctx) {
+    if (this.undersideHatch === undefined) {
+      const tile = document.createElement("canvas");
+      tile.width = tile.height = 8;
+      const ink = tile.getContext("2d");
+      if (ink && ctx.createPattern) {
+        // Continue the diagonal across tile corners so neighboring cells share one hatch.
+        ink.strokeStyle = "rgba(20, 28, 38, 0.24)";
+        ink.lineWidth = 1.2;
+        ink.beginPath();
+        for (const offset of [-8, 0, 8]) {
+          ink.moveTo(offset - 1, 9);
+          ink.lineTo(offset + 9, -1);
+        }
+        ink.stroke();
+        this.undersideHatch = ctx.createPattern(tile, "repeat");
+      } else {
+        this.undersideHatch = null;
+      }
+    }
+    return this.undersideHatch;
+  }
+
   _drawSurface(ctx, colors) {
     const { columns, rows } = this.grid;
     const { x: strideX, y: strideY } = this.surfaceStride;
@@ -1731,14 +1789,23 @@ export default class Plot3D {
     for (let orderIndex = 0; orderIndex < this.cellOrder.length; orderIndex += 1) {
       const cellIndex = this.cellOrder[orderIndex];
       if (!this.cellValid[cellIndex]) continue;
-      const x0Index = (cellIndex % renderColumns) * strideX;
-      const y0Index = Math.floor(cellIndex / renderColumns) * strideY;
-      const x1Index = Math.min(columns - 1, x0Index + strideX);
-      const y1Index = Math.min(rows - 1, y0Index + strideY);
-      const i0 = y0Index * columns + x0Index;
-      const i1 = y0Index * columns + x1Index;
-      const i2 = y1Index * columns + x1Index;
-      const i3 = y1Index * columns + x0Index;
+      let i0, i1, i2, i3;
+      if (this.triangleIndices) {
+        const offset = cellIndex * 3;
+        i0 = this.triangleIndices[offset];
+        i1 = this.triangleIndices[offset + 1];
+        i2 = this.triangleIndices[offset + 2];
+        i3 = i2;
+      } else {
+        const x0Index = (cellIndex % renderColumns) * strideX;
+        const y0Index = Math.floor(cellIndex / renderColumns) * strideY;
+        const x1Index = Math.min(columns - 1, x0Index + strideX);
+        const y1Index = Math.min(rows - 1, y0Index + strideY);
+        i0 = y0Index * columns + x0Index;
+        i1 = y0Index * columns + x1Index;
+        i2 = y1Index * columns + x1Index;
+        i3 = y1Index * columns + x0Index;
+      }
       const x0 = this.projectedX[i0];
       const y0 = this.projectedY[i0];
       const x1 = this.projectedX[i1];
@@ -1761,7 +1828,16 @@ export default class Plot3D {
       ctx.closePath();
       ctx.fill();
       // Twice the projected area, from the diagonals. Avoid inking sub-pixel slivers.
-      const twiceArea = Math.abs((x2 - x0) * (y3 - y1) - (y2 - y0) * (x3 - x1));
+      const signedArea = (x2 - x0) * (y3 - y1) - (y2 - y0) * (x3 - x1);
+      // Canvas y increases downward, so positive winding exposes the underside.
+      if (signedArea > 0.01) {
+        const hatch = this._getUndersideHatch(ctx);
+        if (hatch) {
+          ctx.fillStyle = hatch;
+          ctx.fill();
+        }
+      }
+      const twiceArea = Math.abs(signedArea);
       if (twiceArea >= 8 || twiceArea < 0.01) ctx.stroke();
     }
     ctx.restore();
