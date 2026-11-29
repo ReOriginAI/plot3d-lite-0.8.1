@@ -64,7 +64,7 @@ const grid = sampleFunction(
 
 ## Supplied regular-grid data
 
-Call `setData()` with increasing x and y coordinate arrays and row-major z values:
+Pass an initial grid as `new Plot3D({ data: grid }, target)` to draw it directly. A supplied grid takes precedence over `function` and `sampling`. Call `setData()` to replace it using increasing x and y coordinate arrays and row-major z values:
 
 ```js
 plot.setData({
@@ -106,7 +106,7 @@ plot.stepCamera("roll", 1);
 console.log(plot.getCamera());
 ```
 
-Changing yaw or pitch recalculates vertex depth and painter order. Changing roll rotates the retained raw 2D projection in place, refits it to the main viewport, and reuses the existing depth order because roll does not change the viewing direction.
+Changing yaw or pitch projects the vertices and sorts rendered blocks by the depths of their cached centroids. A roll-only change projects the new camera angle and reuses the existing depth order. Each discrete camera update writes the raw projection and then the fitted positions into the same two screen-coordinate buffers.
 
 The package also exports:
 
@@ -153,7 +153,7 @@ console.log(plot.getCursor());
 
 Coordinate input snaps to the nearest sampled grid point. Selecting in one panel updates the main marker, highlighted front and right slices, orthographic markers, and top crosshair.
 
-Dragging the cursor redraws only the transparent overlay. It does not reproject or repaint the complete surface. Selected front and right paths are retained by slice index, so changing only x reuses the front path and changing only y reuses the right path. Dense selected paths use pixel-column first/min/max/last decimation.
+Dragging the cursor updates only the transparent overlay. The built-in panels restore the point pixels beneath the previous cursor marker or slice. Moving the cursor across a stationary cloud adds no point draws. Front and right panels with cursor-dependent point styles repaint their points when the corresponding slice changes. It does not reproject or repaint the complete surface. Selected front and right paths are retained by slice index, so changing only x reuses the front path and changing only y reuses the right path. Dense selected paths use pixel-column first/min/max/last decimation.
 
 ## Panels API
 
@@ -280,6 +280,8 @@ const observations = plot.addLayer({
 ```
 
 Coordinates use `Float32Array` by default. Pass `precision: "float64"` when the application needs additional numeric precision. Pass `copy: true` to isolate the layer from caller-owned columns; otherwise a matching typed array is retained by reference.
+
+After conversion, layers retain the mapped columns. To keep the original input accessible through `layer.data`, set `retainSource: true` on the layer. The default value of `layer.data` is `null`.
 
 Point layers project automatically into every view:
 
@@ -558,7 +560,7 @@ console.log(plot.getPerformance());
 console.log(plot.getRenderStats().surfaceCells);
 ```
 
-For grids below the budget, the stride remains `1 × 1` and every source cell is rendered. `getRenderStats()` reports `surfaceCells`, `surfaceStrideX`, and `surfaceStrideY`.
+The effective budget is the smaller of `maxSurfaceCells` and one cell per 25 square CSS pixels of usable main-panel area (minimum 100). Resizing the plot updates the budget. Sub-pixel slivers omit the mesh stroke, while edge-on cells still draw a line. For grids below the effective budget, the stride remains `1 × 1` and every source cell is rendered. `getRenderStats()` reports `surfaceCells`, `surfaceStrideX`, and `surfaceStrideY`.
 
 ## Data and image export
 
@@ -623,12 +625,10 @@ Only the current projection and adaptive rendered-cell order are retained. Visit
 
 Scratch typed arrays include:
 
-- raw projected x and y retained for fast roll rotation;
-- fitted screen x and y;
-- vertex depth;
+- two `Float32Array` buffers holding the current screen x and y (eight bytes per vertex);
 - adaptive rendered-cell depth and average z values;
-- painter-order rendered-cell indices and block bounds;
-- screen-space picking bucket links;
+- painter-order indices and block mean x/y coordinates;
+- screen-space picking bucket links, allocated on the first surface pick and rebuilt on demand after camera or layout changes;
 - mapped x/y panel coordinates.
 
 ```js
@@ -636,12 +636,14 @@ const estimate = plot.getMemoryEstimate();
 console.log(estimate.bytes, estimate.kib, estimate.arrays);
 ```
 
+Grid replacements with the same vertex count reuse the projection buffers. Matching rendered block counts reuse cell buffers. The point overlay saves a small marker-sized bitmap in the main view and the clipped plot interior in each enabled side panel with points. `getMemoryEstimate().pointPatchPixelBytes` reports their estimated RGBA pixel storage separately from the typed-array total.
+
 The total counts retained core scratch arrays, layer-owned arrays, projection caches, and materialized relation arrays. Layer references to caller-owned typed arrays are reported separately but are not added to the owned total. Source surface-grid arrays, JavaScript object overhead, and browser-managed canvas pixel memory remain excluded.
 
 For `V` vertices, `F` source cells, and `R` rendered surface cells:
 
 - yaw/pitch change: `O(V)` projection and adaptive depth work, ordering, then `O(R)` main-panel drawing; the 2D base panels are not repainted;
-- roll change: `O(V)` in-place 2D rotation, viewport fitting, and `O(R)` main-panel drawing while reusing depth and cell order;
+- roll change: `O(V)` projection and viewport fitting, and `O(R)` main-panel drawing while reusing depth and cell order;
 - cursor movement: overlay-only, with at most one pointer update per animation frame;
 - selected-slice path rebuild: `O(columns)` only when y changes and `O(rows)` only when x changes;
 - main-view picking: expected local `O(k)` lookup through screen buckets, with an `O(V)` fallback only when nearby buckets are empty.
@@ -670,7 +672,9 @@ npm run check
 npm run bench
 ```
 
-The tests use the built-in `node:test` and `node:assert/strict` modules. The benchmark projects a moderately large surface, rotates its retained projection, generates contours, and compares 250,000 zero-copy observations with the surface without requiring a browser DOM.
+With the local HTTP server running, open `/bench/canvas.html` to measure module loading, construction, discrete camera turns, same-size grid updates, and cursor movement with 25,000 points across all four Canvas views.
+
+The tests use the built-in `node:test` and `node:assert/strict` modules. The Node benchmark times standalone projection and rotation arithmetic, generates contours, and compares 250,000 zero-copy observations with the surface without requiring a browser DOM.
 
 ## Scientific axes and optimized 2D panels
 

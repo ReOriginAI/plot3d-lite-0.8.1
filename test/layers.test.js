@@ -145,3 +145,18 @@ test("filters allocate one byte per point only when requested", () => {
   layer.clearFilter();
   assert.equal(layer.filterMask, null);
 });
+
+test("retaining the original point input is opt-in", () => {
+  const plot = createPlot();
+  const data = [{ x: 1, y: 2, z: 3, extra: "unmapped" }];
+  const compact = new PointLayer(plot, { id: "compact", data });
+  assert.equal(compact.data, null);
+  assert.equal(compact.getPoint(0).z, 3);
+  const retained = new PointLayer(plot, { id: "retained", data, retainSource: true });
+  assert.equal(retained.data, data);
+  const next = [];
+  retained.setData(next);
+  assert.equal(retained.data, next);
+  retained.destroy();
+  assert.equal(retained.data, null);
+});

@@ -280,6 +280,20 @@ test("Option B adapter links uPlot panels while retaining custom faint families"
   assert.notEqual(rebuilt.front, charts.front, "axis changes rebuild uPlot options and chart instances");
   assert.ok(charts.front.destroyed && charts.right.destroyed && charts.top.destroyed);
 
+  const coordinates = new Float32Array(2500);
+  const dense = plot.addLayer({ id: "cloud", data: { columns: { x: coordinates, y: coordinates, z: coordinates } } });
+  const drawPoints = rebuilt.front.options.hooks.draw[0];
+  drawPoints(rebuilt.front);
+  const raster = panels.pointRasters.get("front");
+  assert.ok(raster);
+  const arcs = raster.canvas.context.arcs;
+  plot.setCursor({ yIndex: 0 });
+  drawPoints(rebuilt.front);
+  assert.equal(raster.canvas.context.arcs, arcs, "changing the selected slice reuses stationary point pixels");
+  assert.equal(panels.pointRasters.get("front"), raster);
+  dense.setVisible(false);
+  assert.equal(panels.pointRasters.size, 0);
+
   panels.destroy();
   assert.deepEqual(plot.panels, { front: true, right: true, top: true });
   assert.ok(rebuilt.front.destroyed && rebuilt.right.destroyed && rebuilt.top.destroyed);

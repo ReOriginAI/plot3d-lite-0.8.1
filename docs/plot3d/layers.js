@@ -202,6 +202,7 @@ export class PointLayer {
     this.type = "points";
     this.precision = specification.precision === "float64" ? "float64" : "float32";
     this.copy = specification.copy === true;
+    this.retainSource = specification.retainSource === true;
     this.mapping = { x: "x", y: "y", z: "z", ...(specification.mapping ?? {}) };
     this.attributeMapping = { ...(specification.attributes ?? {}) };
     this.cacheProjection = specification.cacheProjection !== false;
@@ -259,7 +260,7 @@ export class PointLayer {
       idsOwned = result.owned;
     }
 
-    this.data = data;
+    this.data = this.retainSource ? data : null;
     this.length = length;
     this.columns = nextColumns;
     this.columnOwnership = nextOwnership;
@@ -285,6 +286,11 @@ export class PointLayer {
 
   setVisible(visible) {
     return this.setStyle({ visible: Boolean(visible) });
+  }
+
+  get sliceDependsOnCursor() {
+    const mode = this.sliceBehavior.mode;
+    return mode === "nearest" || mode === "within-tolerance" || mode === "distance-fade";
   }
 
   setSliceBehavior(behavior) {
@@ -407,6 +413,7 @@ export class PointLayer {
     this._derivedProviders.clear();
     this._mainProjection = null;
     this.filterMask = null;
+    this.data = null;
     this.plot = null;
   }
 }

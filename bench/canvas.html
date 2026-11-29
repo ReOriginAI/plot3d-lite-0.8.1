@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plot3D Canvas benchmark</title>
+<link rel="stylesheet" href="../src/style.css">
+<h1>Canvas benchmark</h1>
+<button id="run">Run benchmark</button>
+<pre id="results" aria-live="polite"></pre>
+<div id="plot"></div>
+<script type="module">
+  const run = document.querySelector("#run");
+  const results = document.querySelector("#results");
+  const target = document.querySelector("#plot");
+  const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+
+  async function medianTime(action) {
+    const times = [];
+    for (let i = 0; i < 9; i += 1) {
+      await frame();
+      const start = performance.now();
+      action(i);
+      times.push(performance.now() - start);
+    }
+    return times.sort((a, b) => a - b)[4].toFixed(1);
+  }
+
+  run.addEventListener("click", async () => {
+    run.disabled = true;
+    results.textContent = "";
+    let plot;
+    try {
+      const importStart = performance.now();
+      const { Plot3D } = await import("../src/index.js");
+      results.textContent = `Core import: ${(performance.now() - importStart).toFixed(1)} ms (reload for a fresh module graph)\n`;
+      const options = { width: 800, height: 560 };
+      for (const size of [41, 301, 1001]) {
+        await frame();
+        const start = performance.now();
+        plot = new Plot3D({ ...options, sampling: { rows: size, columns: size } }, target);
+        const construction = (performance.now() - start).toFixed(1);
+        const yaw = await medianTime(() => plot.stepCamera("yaw", 1).flush());
+        const grid = plot.getGridData();
+        const update = await medianTime(() => plot.setData(grid).flush());
+        const mib = (plot.getMemoryEstimate().bytes / 1048576).toFixed(2);
+        results.textContent += `${size} × ${size}: construction ${construction} ms, yaw ${yaw} ms, setData ${update} ms, ${plot.getRenderStats().surfaceCells} cells, ${mib} MiB typed scratch\n`;
+        plot.destroy();
+      }
+      const count = 25000;
+      const columns = {};
+      for (const [axis, frequency] of [["x", 1], ["y", 2], ["z", 3]]) {
+        columns[axis] = Float32Array.from({ length: count }, (_, i) => Math.sin(i * frequency));
+      }
+      plot = new Plot3D({ ...options, layers: [{ id: "points", data: { columns } }] }, target);
+      const before = plot.getRenderStats().pointLayerPoints;
+      const cursor = await medianTime(i => plot.setCursor({ xIndex: i, yIndex: i }).flush());
+      results.textContent += `25,000 points in four views: cursor ${cursor} ms, ${plot.getRenderStats().pointLayerPoints - before} point draws across nine moves\n`;
+      results.textContent += "Operation timings are median synchronous Canvas submission times. Pixel presentation and browser-managed memory are excluded.";
+    } catch (error) {
+      results.textContent += String(error);
+      throw error;
+    } finally {
+      plot?.destroy();
+      run.disabled = false;
+    }
+  });
+</script>
+</html>

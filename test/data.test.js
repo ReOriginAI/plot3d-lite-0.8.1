@@ -100,7 +100,7 @@ class FakeResizeObserver {
   disconnect() { this.disconnected = true; }
 }
 
-test("Plot3D constructs, renders, updates, and destroys with a Canvas-like DOM", async () => {
+function installDOM() {
   globalThis.Element = FakeElement;
   globalThis.window = { devicePixelRatio: 3 };
   globalThis.document = {
@@ -110,6 +110,10 @@ test("Plot3D constructs, renders, updates, and destroys with a Canvas-like DOM",
   globalThis.ResizeObserver = FakeResizeObserver;
   globalThis.getComputedStyle = () => ({ getPropertyValue: () => "" });
 
+}
+
+test("Plot3D constructs, renders, updates, and destroys with a Canvas-like DOM", async () => {
+  installDOM();
   const { default: Plot3D } = await import("../src/Plot3D.js");
   const root = new FakeElement("div");
   const plot = new Plot3D({
@@ -305,4 +309,121 @@ test("Plot3D constructs, renders, updates, and destroys with a Canvas-like DOM",
   plot.destroy();
   assert.equal(plot.destroyed, true);
   assert.equal(root.classList.contains("plot3d-lite"), false);
+});
+
+test("initial grid, viewport budgeting, and same-size replacement share correctly ordered buffers", async () => {
+  installDOM();
+  const { default: Plot3D } = await import("../src/Plot3D.js");
+  const data = sampleFunction((x, y) => x + 2 * y, { rows: 201, columns: 201 });
+  const plot = new Plot3D({
+    data,
+    function() { assert.fail("initial grid should bypass sampling"); },
+    cursor: { xIndex: 3, yIndex: 7 },
+    panels: { front: false, right: false, top: false },
+  }, new FakeElement());
+  assert.equal(plot.grid.z, data.z);
+  assert.deepEqual([plot.cursor.xIndex, plot.cursor.yIndex], [3, 7]);
+  assert.equal(plot.getMemoryEstimate().arrays.pickBucketNext, 0);
+  const { projectedX, projectedY, cellValue, cellDepth, cellOrder } = plot;
+  data.z.fill(12);
+  plot.setData(data).flush();
+  for (const [key, value] of Object.entries({ projectedX, projectedY, cellValue, cellDepth, cellOrder })) {
+    assert.equal(plot[key], value, key);
+  }
+  assert.ok(cellValue.every(v => v === 12));
+
+  const initialCount = cellOrder.length;
+  plot.setSize({ width: 320, height: 220 });
+  assert.ok(plot.cellOrder.length < initialCount);
+  plot.batch(() => {
+    plot.setPerformance({ maxSurfaceCells: 100 });
+    plot.stepCamera("roll", 1);
+  }).flush();
+  assert.ok(plot.cellOrder.length <= 100);
+  assert.ok(plot.cellValid.every(Boolean));
+  const orderedDepths = Array.from(plot.cellOrder, i => plot.cellDepth[i]);
+  assert.deepEqual(orderedDepths, [...orderedDepths].sort((a, b) => a - b));
+
+  const sample = plot.project(0, 0, 12);
+  assert.ok(plot._pickMainVertex(sample.x, sample.y) >= 0);
+  const links = plot.pickBucketNext;
+  assert.equal(links.length, data.z.length);
+  plot.stepCamera("yaw", 1).flush();
+  assert.equal(plot.pickBucketsValid, false);
+  plot._pickMainVertex(sample.x, sample.y);
+  assert.equal(plot.pickBucketNext, links);
+  plot.destroy();
+});
+
+test("cursor drags retain point overlays and update only the affected point slice", async () => {
+  installDOM();
+  const { default: Plot3D } = await import("../src/Plot3D.js");
+  const plot = new Plot3D({ layers: [{ id: "p", data: [{ x: 0, y: 0, z: 0 }] }] }, new FakeElement());
+  const initial = plot.getRenderStats();
+  const front = plot.panelGeometry.front.inner;
+  plot._pickAt({ clientX: front.x, clientY: front.y + 2 });
+  plot.flush();
+  assert.equal(plot.cursor.xIndex, 0);
+  const right = plot.panelGeometry.right.inner;
+  plot._pickAt({ clientX: right.x, clientY: right.y + 2 });
+  plot.flush();
+  assert.equal(plot.cursor.yIndex, 0);
+  assert.equal(plot.getRenderStats().pointLayerDraws, initial.pointLayerDraws);
+  const layer = plot.getLayer("p");
+  layer.setSliceBehavior("distance-fade");
+  plot.flush();
+  const draws = plot.getRenderStats().pointLayerDraws;
+  plot.setCursor({ xIndex: 17 }).flush();
+  assert.equal(plot.getRenderStats().pointLayerDraws, draws + 1);
+  assert.equal(plot.getRenderStats().fullRedraws, initial.fullRedraws);
+  layer.setVisible(false);
+  plot.flush();
+  assert.equal(plot.pointPatches.size, 0);
+  plot.destroy();
+});
+
+test("a sparse rectangular grid examines each candidate at most once", async () => {
+  const { default: Plot3D } = await import("../src/Plot3D.js");
+  const columns = 2001;
+  const visited = new Set();
+  const grid = { columns, rows: 2, finiteCount: 1, z: new Proxy({}, {
+    get(_, index) {
+      assert.ok(!visited.has(index), `sample ${index} revisited`);
+      visited.add(index);
+      return Number(index) === columns - 1 ? 1 : NaN;
+    },
+  }) };
+  const nearest = Plot3D.prototype._nearestFiniteIndices.call({ grid }, 0, 0);
+  assert.deepEqual(nearest, { xIndex: columns - 1, yIndex: 0 });
+  assert.ok(visited.size <= grid.rows * grid.columns);
+});
+
+test("cell summaries follow nonuniform coordinates, missing samples, and reshaped grids", async () => {
+  installDOM();
+  const { default: Plot3D } = await import("../src/Plot3D.js");
+  const xs = Float64Array.from({ length: 21 }, (_, i) => i * i / 10);
+  const ys = Float64Array.from({ length: 21 }, (_, i) => i * i / 5);
+  const z = Array.from({ length: xs.length * ys.length }, (_, i) => Math.sin(i / 7));
+  const plot = new Plot3D({ data: { xs, ys, z }, performance: { maxSurfaceCells: 100 } }, new FakeElement());
+  const { forward } = plot.basis;
+  const { x: strideX, y: strideY } = plot.surfaceStride;
+  assert.equal(strideX, 2);
+  let expectedDepth = 0;
+  for (let y = 0; y <= strideY; y += 1) {
+    for (let x = 0; x <= strideX; x += 1) {
+      expectedDepth += xs[x] * forward[0] + ys[y] * forward[1] + z[y * xs.length + x] * forward[2];
+    }
+  }
+  assert.ok(Math.abs(plot.cellDepth[0] - expectedDepth / 9) < 1e-5);
+  z[xs.length + 1] = null;
+  plot.setData({ xs, ys, z }).flush();
+  assert.equal(plot.cellValid[0], 0, "block with a missing interior sample");
+  assert.equal(plot.cellValid[1], 1);
+  const oldScreen = plot.projectedX;
+  plot.setData({ xs: Array.from({ length: 63 }, (_, i) => i), ys: ys.slice(0, 7), z }).flush();
+  assert.equal(plot.projectedX, oldScreen);
+  assert.equal(plot.grid.rows, 7);
+  assert.equal(plot.cellMeanX.length, Math.ceil(62 / plot.surfaceStride.x));
+  assert.equal(plot.cellMeanY.length, Math.ceil(6 / plot.surfaceStride.y));
+  plot.destroy();
 });

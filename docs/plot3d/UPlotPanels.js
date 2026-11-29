@@ -158,6 +158,7 @@ export default class UPlotPanels {
     this.syncingView = false;
     this.syncingCursor = false;
     this.dataVersion = 0;
+    this.pointRasters = new Map();
     this.faintPathCache = { front: null, right: null };
     this.topRaster = null;
     this.topRasterKey = "";
@@ -442,6 +443,7 @@ export default class UPlotPanels {
   _handleData() {
     if (this.destroyed) return;
     this.dataVersion += 1;
+    this.pointRasters.clear();
     this.faintPathCache = { front: null, right: null };
     this.topRaster = null;
     this.topRasterKey = "";
@@ -472,6 +474,7 @@ export default class UPlotPanels {
 
   _rebuildCharts() {
     if (this.destroyed) return;
+    this.pointRasters.clear();
     for (const cleanup of this.interactionCleanups.splice(0)) cleanup();
     for (const observer of this.resizeObservers.splice(0)) observer.disconnect();
     for (const name of PANEL_NAMES) {
@@ -647,6 +650,7 @@ export default class UPlotPanels {
 
   _redrawPointLayers() {
     if (this.destroyed) return;
+    this.pointRasters.clear();
     for (const name of PANEL_NAMES) this.charts[name]?.redraw(false, false);
   }
 
@@ -686,9 +690,8 @@ export default class UPlotPanels {
     return { x: chart.valToPos(x, "x", true), y: chart.valToPos(y, "y", true) };
   }
 
-  _drawPointRelationConnectors(panel, chart, layer) {
+  _drawPointRelationConnectors(panel, chart, layer, context) {
     if (panel === "top") return;
-    const context = chart.ctx;
     for (const relation of this.plot.getRelations()) {
       if (relation.source !== layer || !relation.connectors.visible) continue;
       const targets = relation.getTargetValues();
@@ -712,10 +715,9 @@ export default class UPlotPanels {
     }
   }
 
-  _drawPointLayer(panel, chart, layer) {
+  _drawPointLayer(panel, chart, layer, context) {
     const style = layer.style;
     if (!style.visible || !layer.length) return;
-    const context = chart.ctx;
     const selectedIndex = this.plot.selection?.layerId === layer.id ? this.plot.selection.index : -1;
     const colorValues = style.colorBy ? layer.getColumn(style.colorBy) : null;
     const colorRange = colorValues
@@ -727,7 +729,7 @@ export default class UPlotPanels {
     const sizeRange = sizeValues ? layer.getFieldRange(style.sizeBy) : null;
     const sizeSpan = sizeRange ? Math.max(1e-12, sizeRange[1] - sizeRange[0]) : 1;
 
-    this._drawPointRelationConnectors(panel, chart, layer);
+    this._drawPointRelationConnectors(panel, chart, layer, context);
     context.save();
     context.strokeStyle = style.stroke;
     context.lineWidth = style.lineWidth * chart.pxRatio;
@@ -825,15 +827,64 @@ export default class UPlotPanels {
   }
 
   _drawPointLayers(panel, chart) {
-    const layers = this.plot.getLayers();
+    const layers = this.plot.getLayers().filter(layer => layer.style.visible && layer.length);
     if (!layers.length) return;
     const context = chart.ctx;
+    const { left, top, width, height } = chart.bbox;
     context.save();
     context.beginPath();
-    context.rect(chart.bbox.left, chart.bbox.top, chart.bbox.width, chart.bbox.height);
+    context.rect(left, top, width, height);
     context.clip();
-    for (const layer of layers) this._drawPointLayer(panel, chart, layer);
+
+    // uPlot clears its canvas to change the active slice. Cache dense, stationary
+    // layers below the first cursor-dependent layer, preserving painter order.
+    let cachedCount = 0;
+    if (panel !== "top") {
+      let pointCount = 0;
+      for (const layer of layers) {
+        if (layer.sliceDependsOnCursor) break;
+        cachedCount += 1;
+        pointCount += layer.length;
+      }
+      if (pointCount < 2048) cachedCount = 0;
+    }
+    if (cachedCount) {
+      const stationary = layers.slice(0, cachedCount);
+      if (!this._drawStationaryPoints(panel, chart, stationary)) cachedCount = 0;
+    } else {
+      this.pointRasters.delete(panel);
+    }
+    for (let i = cachedCount; i < layers.length; i += 1) this._drawPointLayer(panel, chart, layers[i], context);
     context.restore();
+  }
+
+  _drawStationaryPoints(panel, chart, layers) {
+    const key = this._faintCacheKey(panel, chart);
+    const relations = this.plot.getRelations();
+    const left = Math.floor(chart.bbox.left);
+    const top = Math.floor(chart.bbox.top);
+    let cached = this.pointRasters.get(panel);
+    const current = cached && cached.key === key && cached.dpr === chart.pxRatio
+      && layers.length === cached.layers.length && relations.length === cached.relations.length
+      && layers.every((layer, i) => layer === cached.layers[i] && layer.version === cached.layerVersions[i])
+      && relations.every((rel, i) => rel === cached.relations[i] && rel.version === cached.relationVersions[i]);
+    if (!current) {
+      const canvas = cached?.canvas ?? document.createElement("canvas");
+      canvas.width = Math.ceil(chart.bbox.left + chart.bbox.width) - left;
+      canvas.height = Math.ceil(chart.bbox.top + chart.bbox.height) - top;
+      const raster = canvas.getContext("2d");
+      if (!raster) return false;
+      raster.translate(-left, -top);
+      for (const layer of layers) this._drawPointLayer(panel, chart, layer, raster);
+      cached = {
+        canvas, key, dpr: chart.pxRatio, layers, relations,
+        layerVersions: layers.map(layer => layer.version),
+        relationVersions: relations.map(relation => relation.version),
+      };
+      this.pointRasters.set(panel, cached);
+    }
+    chart.ctx.drawImage(cached.canvas, left, top);
+    return true;
   }
 
   _faintCacheKey(panel, chart) {
@@ -1107,6 +1158,7 @@ export default class UPlotPanels {
   }
 
   redraw() {
+    this.pointRasters.clear();
     for (const name of PANEL_NAMES) this.charts[name]?.redraw(true, true);
     return this;
   }
@@ -1114,6 +1166,7 @@ export default class UPlotPanels {
   destroy({ restoreInternalPanels = this.options.restoreInternalPanels } = {}) {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.pointRasters.clear();
     for (const cleanup of this.cleanups.splice(0)) cleanup();
     for (const cleanup of this.interactionCleanups.splice(0)) cleanup();
     for (const observer of this.resizeObservers.splice(0)) observer.disconnect();

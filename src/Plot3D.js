@@ -61,6 +61,8 @@ const DEFAULT_AXES = Object.freeze({
   colorBar: Object.freeze({ show: true, width: 10, gap: 8, minSpace: 38, label: "z" }),
 });
 const MAIN_PADDING = 30;
+// Budget against the drawable viewport in CSS pixels, independent of display density.
+const PIXELS_PER_SURFACE_CELL = 25;
 const PANEL_PADDING = Object.freeze({ left: 54, right: 14, top: 28, bottom: 42 });
 const PICK_BUCKET_SIZE = 24;
 const DIRTY = Object.freeze({
@@ -85,6 +87,18 @@ const FONT_FAMILY = "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', s
 
 function clamp(value, minimum, maximum) {
   return Math.max(minimum, Math.min(maximum, value));
+}
+
+function blockMeans(values, stride, count, previous) {
+  const means = previous.length === count ? previous : new Float64Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const start = i * stride;
+    const end = Math.min(start + stride, values.length - 1);
+    let sum = 0;
+    for (let j = start; j <= end; j += 1) sum += values[j];
+    means[i] = sum / (end - start + 1);
+  }
+  return means;
 }
 
 function nearestIndex(values, value) {
@@ -250,6 +264,8 @@ export default class Plot3D {
     this.destroyed = false;
     this.dirty = 0;
     this.overlayDirty = 0;
+    this.pointDirty = OVERLAY_ALL;
+    this.pointPatches = new Map();
     this.commitScheduled = false;
     this.batchDepth = 0;
     this.inCommit = false;
@@ -259,22 +275,18 @@ export default class Plot3D {
     this.pendingPointerEvent = null;
     this.pointerFrame = 0;
 
-    this.rawProjectedX = new Float32Array(0);
-    this.rawProjectedY = new Float32Array(0);
     this.projectedX = new Float32Array(0);
     this.projectedY = new Float32Array(0);
-    this.vertexDepth = new Float32Array(0);
+    this.cellMeanX = new Float64Array(0);
+    this.cellMeanY = new Float64Array(0);
     this.cellDepth = new Float32Array(0);
-    this.cellValue = new Float32Array(0);
+    this.cellValue = new Float64Array(0);
     this.cellOrder = new Uint32Array(0);
     this.cellValid = new Uint8Array(0);
-    this.cellX0 = new Uint32Array(0);
-    this.cellY0 = new Uint32Array(0);
-    this.cellX1 = new Uint32Array(0);
-    this.cellY1 = new Uint32Array(0);
     this.surfaceStride = { x: 1, y: 1 };
     this.pickBucketHeads = new Int32Array(0);
     this.pickBucketNext = new Int32Array(0);
+    this.pickBucketsValid = false;
     this.pickBucketColumns = 0;
     this.pickBucketRows = 0;
 
@@ -326,15 +338,13 @@ export default class Plot3D {
     this.overlayCanvas.addEventListener("wheel", this._onWheel, { passive: false });
     this.overlayCanvas.addEventListener("dblclick", this._onDoubleClick);
 
-    const suppliedFunction = options.function ?? ((x, y) => Math.sin(x) * Math.cos(y));
-    this.setData(sampleFunction(suppliedFunction, {
-      ...DEFAULT_SAMPLING,
-      ...(options.sampling ?? {}),
-    }), false);
-
-    const initialXIndex = options.cursor?.xIndex ?? Math.floor((this.grid.columns - 1) / 2);
-    const initialYIndex = options.cursor?.yIndex ?? Math.floor((this.grid.rows - 1) / 2);
-    this.cursor = this._cursorFromIndices(initialXIndex, initialYIndex);
+    const initialGrid = options.data != null
+      ? normalizeGrid(options.data)
+      : sampleFunction(options.function ?? ((x, y) => Math.sin(x) * Math.cos(y)), {
+        ...DEFAULT_SAMPLING,
+        ...options.sampling,
+      });
+    this._setGrid(initialGrid, false, options.cursor);
 
     for (const layer of options.layers ?? []) this.addLayer(layer, false);
     for (const relation of options.relations ?? []) this.addRelation(relation, false);
@@ -359,6 +369,7 @@ export default class Plot3D {
     if (layer.plot !== this) throw new TypeError("layer belongs to another Plot3D instance");
     if (this.layers.has(layer.id)) throw new Error(`Layer id already exists: ${layer.id}`);
     this.layers.set(layer.id, layer);
+    this.pointDirty |= OVERLAY_ALL;
     if (redraw) this._notifyLayerChanged(layer, "add");
     return layer;
   }
@@ -390,6 +401,7 @@ export default class Plot3D {
     if (relation.plot !== this) throw new TypeError("relation belongs to another Plot3D instance");
     if (this.relations.has(relation.id)) throw new Error(`Relation id already exists: ${relation.id}`);
     this.relations.set(relation.id, relation);
+    this.pointDirty |= OVERLAY_ALL;
     if (redraw) this._notifyRelationChanged(relation, "add");
     return relation;
   }
@@ -477,13 +489,16 @@ export default class Plot3D {
   }
 
   setFunction(fn, sampling = {}) {
-    this.setData(sampleFunction(fn, { ...DEFAULT_SAMPLING, ...sampling }));
-    return this;
+    return this._setGrid(sampleFunction(fn, { ...DEFAULT_SAMPLING, ...sampling }), true);
   }
 
   setData(grid, redraw = true) {
+    return this._setGrid(normalizeGrid(grid), redraw);
+  }
+
+  _setGrid(grid, redraw, initialCursor = {}) {
     const hadGrid = Boolean(this.grid);
-    this.grid = normalizeGrid(grid);
+    this.grid = grid;
     for (const relation of this.relations?.values?.() ?? []) relation.invalidate();
     const dataView = {
       x: [this.grid.xMin, this.grid.xMax],
@@ -498,18 +513,16 @@ export default class Plot3D {
     };
     this.initialView = null;
     const vertexCount = this.grid.rows * this.grid.columns;
-    this.rawProjectedX = new Float32Array(vertexCount);
-    this.rawProjectedY = new Float32Array(vertexCount);
-    this.projectedX = new Float32Array(vertexCount);
-    this.projectedY = new Float32Array(vertexCount);
-    this.vertexDepth = new Float32Array(vertexCount);
-    this.pickBucketNext = new Int32Array(vertexCount);
-    this._prepareSurfaceCells();
+    if (this.projectedX.length !== vertexCount) {
+      this.projectedX = new Float32Array(vertexCount);
+      this.projectedY = new Float32Array(vertexCount);
+      this.pickBucketNext = new Int32Array(0);
+    }
 
     const oldCursor = this.cursor;
     this.cursor = this._cursorFromIndices(
-      oldCursor ? nearestIndex(this.grid.xs, oldCursor.x) : Math.floor((this.grid.columns - 1) / 2),
-      oldCursor ? nearestIndex(this.grid.ys, oldCursor.y) : Math.floor((this.grid.rows - 1) / 2),
+      oldCursor ? nearestIndex(this.grid.xs, oldCursor.x) : initialCursor?.xIndex ?? Math.floor((this.grid.columns - 1) / 2),
+      oldCursor ? nearestIndex(this.grid.ys, oldCursor.y) : initialCursor?.yIndex ?? Math.floor((this.grid.rows - 1) / 2),
     );
 
     this.projectionValid = false;
@@ -596,7 +609,7 @@ export default class Plot3D {
     this.colorCssLut = Array.from({ length: this.colorScale.steps }, (_, index) =>
       cssColorFromLut(this.colorLut, index / Math.max(1, this.colorScale.steps - 1)));
     this.topRaster = null;
-    this._invalidate(DIRTY.PANEL_GEOMETRY | DIRTY.MAIN_PAINT | DIRTY.TOP_BASE, 0);
+    this._invalidate(DIRTY.PANEL_GEOMETRY | DIRTY.MAIN_PAINT | DIRTY.TOP_BASE, OVERLAY.TOP);
     this._emit("colors", this.getColors());
     return this;
   }
@@ -692,7 +705,6 @@ export default class Plot3D {
     const surfaceChanged = maxSurfaceCells !== this.performance.maxSurfaceCells;
     const projectionCacheChanged = maxCachedPointProjections !== this.performance.maxCachedPointProjections;
     this.performance = { ...this.performance, maxSurfaceCells, maxCachedPointProjections };
-    if (surfaceChanged) this._prepareSurfaceCells();
     if (projectionCacheChanged) {
       for (const layer of this.layers.values()) layer._mainProjection = null;
     }
@@ -863,15 +875,12 @@ export default class Plot3D {
   }
 
   setCursor(position = {}) {
-    let xIndex;
-    let yIndex;
-    if (Number.isFinite(position.xIndex) || Number.isFinite(position.yIndex)) {
-      xIndex = Number.isFinite(position.xIndex) ? Math.round(position.xIndex) : this.cursor.xIndex;
-      yIndex = Number.isFinite(position.yIndex) ? Math.round(position.yIndex) : this.cursor.yIndex;
-    } else {
-      xIndex = Number.isFinite(position.x) ? nearestIndex(this.grid.xs, position.x) : this.cursor.xIndex;
-      yIndex = Number.isFinite(position.y) ? nearestIndex(this.grid.ys, position.y) : this.cursor.yIndex;
-    }
+    const resolveIndex = (index, value, coordinates, current) => {
+      if (Number.isFinite(index)) return Math.round(index);
+      return Number.isFinite(value) ? nearestIndex(coordinates, value) : current;
+    };
+    let xIndex = resolveIndex(position.xIndex, position.x, this.grid.xs, this.cursor.xIndex);
+    let yIndex = resolveIndex(position.yIndex, position.y, this.grid.ys, this.cursor.yIndex);
 
     xIndex = clamp(xIndex, 0, this.grid.columns - 1);
     yIndex = clamp(yIndex, 0, this.grid.rows - 1);
@@ -880,8 +889,16 @@ export default class Plot3D {
 
     if (nextCursor.xIndex !== this.cursor.xIndex) this.rightActivePath = { index: -1, path: null };
     if (nextCursor.yIndex !== this.cursor.yIndex) this.frontActivePath = { index: -1, path: null };
+    let pointMask = 0;
+    for (const layer of this.layers.values()) {
+      if (layer.style.visible && layer.sliceDependsOnCursor) {
+        if (nextCursor.yIndex !== this.cursor.yIndex) pointMask |= OVERLAY.FRONT;
+        if (nextCursor.xIndex !== this.cursor.xIndex) pointMask |= OVERLAY.RIGHT;
+        break;
+      }
+    }
     this.cursor = nextCursor;
-    this._invalidate(0, OVERLAY_ALL);
+    this._markDirty(0, OVERLAY_ALL, true, pointMask);
     this.onCursor?.(this.getCursor());
     this._emit("cursor", this.getCursor());
     return this;
@@ -905,19 +922,14 @@ export default class Plot3D {
 
   getMemoryEstimate() {
     const arrays = {
-      rawProjectedX: this.rawProjectedX.byteLength,
-      rawProjectedY: this.rawProjectedY.byteLength,
       projectedX: this.projectedX.byteLength,
       projectedY: this.projectedY.byteLength,
-      vertexDepth: this.vertexDepth.byteLength,
+      cellMeanX: this.cellMeanX.byteLength,
+      cellMeanY: this.cellMeanY.byteLength,
       cellDepth: this.cellDepth.byteLength,
       cellValue: this.cellValue.byteLength,
       cellOrder: this.cellOrder.byteLength,
       cellValid: this.cellValid.byteLength,
-      cellX0: this.cellX0.byteLength,
-      cellY0: this.cellY0.byteLength,
-      cellX1: this.cellX1.byteLength,
-      cellY1: this.cellY1.byteLength,
       pickBucketHeads: this.pickBucketHeads.byteLength,
       pickBucketNext: this.pickBucketNext.byteLength,
       frontXPixels: this.panelGeometry.front?.xPixels?.byteLength ?? 0,
@@ -943,7 +955,9 @@ export default class Plot3D {
       relationBytes += estimate.bytes;
     }
     const bytes = coreBytes + layerBytes + relationBytes;
-    return { bytes, kib: bytes / 1024, arrays, layers: layerEstimates, relations: relationEstimates };
+    let pointPatchPixelBytes = 0;
+    for (const { canvas } of this.pointPatches.values()) pointPatchPixelBytes += canvas.width * canvas.height * 4;
+    return { bytes, kib: bytes / 1024, arrays, layers: layerEstimates, relations: relationEstimates, pointPatchPixelBytes };
   }
 
   getRenderStats() {
@@ -1004,6 +1018,7 @@ export default class Plot3D {
     this.overlayCanvas.remove();
     this.root.classList.remove("plot3d-lite");
     this.listeners.clear();
+    this.pointPatches.clear();
   }
 
   _emit(eventName, payload) {
@@ -1012,7 +1027,8 @@ export default class Plot3D {
     for (const listener of [...listeners]) listener(payload, this);
   }
 
-  _markDirty(flags, overlayMask = 0, schedule = true) {
+  _markDirty(flags, overlayMask = 0, schedule = true, pointMask = overlayMask) {
+    this.pointDirty |= pointMask;
     this.dirty |= flags;
     this.overlayDirty |= overlayMask;
     if (schedule) this._scheduleCommit();
@@ -1053,20 +1069,18 @@ export default class Plot3D {
       }
       if (flags & DIRTY.PANEL_GEOMETRY) this._preparePanelGeometry();
 
+      if ((flags & (DIRTY.LAYOUT | DIRTY.MAIN_ORDER)) || !this.projectionValid) {
+        if (this._prepareSurfaceCells(!this.projectionValid)) flags |= DIRTY.MAIN_ORDER;
+      }
       if (flags & DIRTY.MAIN_PROJECT) {
         const directionChanged = !this.projectionValid
           || this.projectedCamera.yaw !== this.camera.yaw
           || this.projectedCamera.pitch !== this.camera.pitch;
         const rollChanged = this.projectedCamera.roll !== this.camera.roll;
-        if (directionChanged) {
-          this._projectSurface(true);
-        } else if (rollChanged) {
-          this._rotateProjectedSurface(this.camera.roll - this.projectedCamera.roll);
-          this.renderStats.rollRotations += 1;
-        } else {
-          this._fitProjectedSurface();
-        }
-      } else if (flags & DIRTY.MAIN_ORDER) {
+        if (!directionChanged && rollChanged) this.renderStats.rollRotations += 1;
+        this._projectSurface();
+      }
+      if (flags & DIRTY.MAIN_ORDER) {
         this._sortCellDepth();
       }
 
@@ -1083,7 +1097,11 @@ export default class Plot3D {
         if (flags & DIRTY.TOP_BASE) this._paintBaseRegion("top");
       }
 
-      if (overlayMask) this._drawOverlay(overlayMask);
+      if (overlayMask) {
+        const pointMask = this.pointDirty & overlayMask;
+        this.pointDirty &= ~overlayMask;
+        this._drawOverlay(overlayMask, pointMask, Boolean(flags & DIRTY.LAYOUT));
+      }
       this.renderStats.commits += 1;
       if (this.pendingBatchCommit) {
         this.renderStats.batchedCommits += 1;
@@ -1113,13 +1131,15 @@ export default class Plot3D {
     const rect = this.root.getBoundingClientRect();
     const width = Math.max(160, Math.round(rect.width || this.root.clientWidth || 800));
     const height = Math.max(220, Math.round(rect.height || this.root.clientHeight || 560));
-    if (width !== this.width || height !== this.height) this._applyCanvasSize(width, height);
+    this._applyCanvasSize(width, height);
   }
 
   _applyCanvasSize(width, height) {
+    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    if (this.width === width && this.height === height && this.dpr === dpr) return;
     this.width = width;
     this.height = height;
-    this.dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    this.dpr = dpr;
     for (const canvas of [this.baseCanvas, this.overlayCanvas]) {
       canvas.width = Math.round(width * this.dpr);
       canvas.height = Math.round(height * this.dpr);
@@ -1129,7 +1149,7 @@ export default class Plot3D {
     this.baseContext.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.overlayContext.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this._invalidatePanelCaches(false);
-    this.redraw(true);
+    this.redraw(false);
   }
 
   _cursorFromIndices(xIndex, yIndex) {
@@ -1155,38 +1175,38 @@ export default class Plot3D {
     const start = yIndex * columns + xIndex;
     if (Number.isFinite(z[start])) return { xIndex, yIndex };
 
-    const maximumRadius = Math.max(columns, rows);
-    for (let radius = 1; radius < maximumRadius; radius += 1) {
-      const minX = Math.max(0, xIndex - radius);
-      const maxX = Math.min(columns - 1, xIndex + radius);
-      const minY = Math.max(0, yIndex - radius);
-      const maxY = Math.min(rows - 1, yIndex + radius);
-      let best = null;
-      let bestDistance = Infinity;
-
-      for (let x = minX; x <= maxX; x += 1) {
-        for (const y of [minY, maxY]) {
-          if (!Number.isFinite(z[y * columns + x])) continue;
-          const distance = (x - xIndex) ** 2 + (y - yIndex) ** 2;
-          if (distance < bestDistance) {
-            bestDistance = distance;
-            best = { xIndex: x, yIndex: y };
-          }
+    // Visit the newly exposed perimeter only, including rings clipped by a grid edge.
+    let bestIndex = -1;
+    let bestDistance = Infinity;
+    const visit = (x, y) => {
+      const index = y * columns + x;
+      if (!Number.isFinite(z[index])) return;
+      const distance = (x - xIndex) ** 2 + (y - yIndex) ** 2;
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestIndex = index;
+      }
+    };
+    for (let radius = 1; radius < Math.max(columns, rows); radius += 1) {
+      const left = xIndex - radius;
+      const right = xIndex + radius;
+      const top = yIndex - radius;
+      const bottom = yIndex + radius;
+      if (top >= 0 || bottom < rows) {
+        for (let x = Math.max(0, left); x <= Math.min(columns - 1, right); x += 1) {
+          if (top >= 0) visit(x, top);
+          if (bottom < rows) visit(x, bottom);
         }
       }
-      for (let y = minY + 1; y < maxY; y += 1) {
-        for (const x of [minX, maxX]) {
-          if (!Number.isFinite(z[y * columns + x])) continue;
-          const distance = (x - xIndex) ** 2 + (y - yIndex) ** 2;
-          if (distance < bestDistance) {
-            bestDistance = distance;
-            best = { xIndex: x, yIndex: y };
-          }
+      if (left >= 0 || right < columns) {
+        for (let y = Math.max(0, top + 1); y <= Math.min(rows - 1, bottom - 1); y += 1) {
+          if (left >= 0) visit(left, y);
+          if (right < columns) visit(right, y);
         }
       }
-      if (best) return best;
+      if (bestDistance <= (radius + 1) ** 2) break;
     }
-    return null;
+    return bestIndex < 0 ? null : { xIndex: bestIndex % columns, yIndex: Math.floor(bestIndex / columns) };
   }
 
   _computeLayout() {
@@ -1404,43 +1424,58 @@ export default class Plot3D {
     }
   }
 
-  _prepareSurfaceCells() {
-    if (!this.grid) return;
+  _prepareSurfaceCells(dataChanged) {
     const cellColumns = Math.max(1, this.grid.columns - 1);
     const cellRows = Math.max(1, this.grid.rows - 1);
     const totalCells = cellColumns * cellRows;
-    const budget = Math.max(100, this.performance.maxSurfaceCells);
+    const main = this.layout.main;
+    const area = Math.max(1, main.width - 2 * MAIN_PADDING) * Math.max(1, main.height - 2 * MAIN_PADDING);
+    const budget = Math.min(this.performance.maxSurfaceCells, Math.max(100, Math.floor(area / PIXELS_PER_SURFACE_CELL)));
     let strideX = 1;
     let strideY = 1;
     if (totalCells > budget) {
       const ratio = Math.sqrt(totalCells / budget);
       strideX = Math.max(1, Math.ceil(ratio));
       strideY = Math.max(1, Math.ceil(ratio));
-      while (Math.ceil(cellColumns / strideX) * Math.ceil(cellRows / strideY) > budget) {
-        if (cellColumns / strideX >= cellRows / strideY) strideX += 1;
-        else strideY += 1;
+      const blocksX = Math.ceil(cellColumns / strideX);
+      const blocksY = Math.ceil(cellRows / strideY);
+      if (blocksX * blocksY > budget) {
+        if (blocksX >= blocksY) strideX = Math.ceil(cellColumns / Math.floor(budget / blocksY));
+        else strideY = Math.ceil(cellRows / Math.floor(budget / blocksX));
       }
     }
     const renderColumns = Math.ceil(cellColumns / strideX);
     const renderRows = Math.ceil(cellRows / strideY);
     const count = renderColumns * renderRows;
-    this.cellDepth = new Float32Array(count);
-    this.cellValue = new Float32Array(count);
-    this.cellOrder = new Uint32Array(count);
-    this.cellValid = new Uint8Array(count);
-    this.cellX0 = new Uint32Array(count);
-    this.cellY0 = new Uint32Array(count);
-    this.cellX1 = new Uint32Array(count);
-    this.cellY1 = new Uint32Array(count);
+    if (!dataChanged && strideX === this.surfaceStride.x && strideY === this.surfaceStride.y) return false;
+    if (this.cellOrder.length !== count) {
+      this.cellDepth = new Float32Array(count);
+      this.cellValue = new Float64Array(count);
+      this.cellOrder = new Uint32Array(count);
+      this.cellValid = new Uint8Array(count);
+    }
+    const { xs, ys, z, columns } = this.grid;
+    this.cellMeanX = blockMeans(xs, strideX, renderColumns, this.cellMeanX);
+    this.cellMeanY = blockMeans(ys, strideY, renderRows, this.cellMeanY);
     let index = 0;
     for (let y0 = 0; y0 < cellRows; y0 += strideY) {
       const y1 = Math.min(cellRows, y0 + strideY);
       for (let x0 = 0; x0 < cellColumns; x0 += strideX) {
-        this.cellX0[index] = x0;
-        this.cellY0[index] = y0;
-        this.cellX1[index] = Math.min(cellColumns, x0 + strideX);
-        this.cellY1[index] = y1;
-        this.cellOrder[index] = index;
+        const x1 = Math.min(cellColumns, x0 + strideX);
+        let sum = 0;
+        for (let y = y0; y <= y1 && Number.isFinite(sum); y += 1) {
+          const offset = y * columns;
+          for (let x = x0; x <= x1; x += 1) {
+            const value = z[offset + x];
+            if (!Number.isFinite(value)) {
+              sum = NaN;
+              break;
+            }
+            sum += value;
+          }
+        }
+        this.cellValid[index] = Number.isFinite(sum) ? 1 : 0;
+        this.cellValue[index] = sum / ((x1 - x0 + 1) * (y1 - y0 + 1));
         index += 1;
       }
     }
@@ -1448,109 +1483,70 @@ export default class Plot3D {
     this.renderStats.surfaceCells = count;
     this.renderStats.surfaceStrideX = strideX;
     this.renderStats.surfaceStrideY = strideY;
+    return true;
   }
 
-  _projectSurface(reorderDepth = true) {
+  _projectSurface() {
     this.mainContourPath = null;
     this.basis = createCameraBasis(this.camera.yaw, this.camera.pitch, this.camera.roll);
     const { rows, columns, xs, ys, z } = this.grid;
 
+    const [rx, ry, rz] = this.basis.right;
+    const [ux, uy, uz] = this.basis.up;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    // A discrete view needs one coordinate pair per sample. Use the same buffers
+    // for raw projection and fitted screen coordinates, and refit once per commit.
     for (let yIndex = 0; yIndex < rows; yIndex += 1) {
-      const y = ys[yIndex];
-      const rowOffset = yIndex * columns;
+      const rowX = ys[yIndex] * ry;
+      const rowY = ys[yIndex] * uy;
+      const offset = yIndex * columns;
       for (let xIndex = 0; xIndex < columns; xIndex += 1) {
-        const index = rowOffset + xIndex;
+        const index = offset + xIndex;
         const value = z[index];
         if (!Number.isFinite(value)) {
-          this.rawProjectedX[index] = NaN;
-          this.rawProjectedY[index] = NaN;
           this.projectedX[index] = NaN;
           this.projectedY[index] = NaN;
-          this.vertexDepth[index] = NaN;
           continue;
         }
         const x = xs[xIndex];
-        this.rawProjectedX[index] = x * this.basis.right[0] + y * this.basis.right[1] + value * this.basis.right[2];
-        this.rawProjectedY[index] = -(x * this.basis.up[0] + y * this.basis.up[1] + value * this.basis.up[2]);
-        this.vertexDepth[index] = x * this.basis.forward[0] + y * this.basis.forward[1] + value * this.basis.forward[2];
+        const px = Math.fround(x * rx + rowX + value * rz);
+        const py = Math.fround(-(x * ux + rowY + value * uz));
+        this.projectedX[index] = px;
+        this.projectedY[index] = py;
+        if (Number.isFinite(px) && Number.isFinite(py)) {
+          minX = Math.min(minX, px);
+          maxX = Math.max(maxX, px);
+          minY = Math.min(minY, py);
+          maxY = Math.max(maxY, py);
+        }
       }
     }
-
-    if (reorderDepth) this._sortCellDepth();
     this.projectedCamera = { ...this.camera };
     this.projectionValid = true;
-    this._fitProjectedSurface();
+    this._fitProjectedSurface(minX, maxX, minY, maxY);
   }
 
   _sortCellDepth() {
-    const { columns, z } = this.grid;
-    for (let cellIndex = 0; cellIndex < this.cellOrder.length; cellIndex += 1) {
-      const x0 = this.cellX0[cellIndex];
-      const y0 = this.cellY0[cellIndex];
-      const x1 = this.cellX1[cellIndex];
-      const y1 = this.cellY1[cellIndex];
-      let depthSum = 0;
-      let valueSum = 0;
-      let count = 0;
-      let valid = true;
-      for (let yIndex = y0; yIndex <= y1 && valid; yIndex += 1) {
-        const rowOffset = yIndex * columns;
-        for (let xIndex = x0; xIndex <= x1; xIndex += 1) {
-          const vertexIndex = rowOffset + xIndex;
-          const depth = this.vertexDepth[vertexIndex];
-          const value = z[vertexIndex];
-          if (!Number.isFinite(depth) || !Number.isFinite(value)) {
-            valid = false;
-            break;
-          }
-          depthSum += depth;
-          valueSum += value;
-          count += 1;
-        }
+    // Projection is linear, so the depth of a block's centroid is its mean vertex depth.
+    const [fx, fy, fz] = this.basis.forward;
+    let index = 0;
+    for (const y of this.cellMeanY) {
+      const yDepth = y * fy;
+      for (let column = 0; column < this.cellMeanX.length; column += 1) {
+        this.cellDepth[index] = this.cellValid[index]
+          ? this.cellMeanX[column] * fx + yDepth + this.cellValue[index] * fz
+          : -Infinity;
+        this.cellOrder[index] = index;
+        index += 1;
       }
-      this.cellValid[cellIndex] = valid ? 1 : 0;
-      this.cellDepth[cellIndex] = valid && count ? depthSum / count : -Infinity;
-      this.cellValue[cellIndex] = valid && count ? valueSum / count : NaN;
-      this.cellOrder[cellIndex] = cellIndex;
     }
     this.cellOrder.sort((a, b) => this.cellDepth[a] - this.cellDepth[b]);
   }
 
-  _rotateProjectedSurface(deltaDegrees) {
-    this.mainContourPath = null;
-    const radians = deltaDegrees * Math.PI / 180;
-    const cosine = Math.cos(radians);
-    const sine = Math.sin(radians);
-    for (let index = 0; index < this.rawProjectedX.length; index += 1) {
-      const x = this.rawProjectedX[index];
-      const y = this.rawProjectedY[index];
-      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-      this.rawProjectedX[index] = x * cosine - y * sine;
-      this.rawProjectedY[index] = x * sine + y * cosine;
-    }
-    this.basis = createCameraBasis(this.camera.yaw, this.camera.pitch, this.camera.roll);
-    this.projectedCamera = { ...this.camera };
-    this._fitProjectedSurface();
-  }
-
-  _fitProjectedSurface() {
-    if (!this.layout.main || !this.projectionValid) return;
-    this.mainContourPath = null;
-    let rawMinX = Infinity;
-    let rawMaxX = -Infinity;
-    let rawMinY = Infinity;
-    let rawMaxY = -Infinity;
-
-    for (let index = 0; index < this.rawProjectedX.length; index += 1) {
-      const x = this.rawProjectedX[index];
-      const y = this.rawProjectedY[index];
-      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-      rawMinX = Math.min(rawMinX, x);
-      rawMaxX = Math.max(rawMaxX, x);
-      rawMinY = Math.min(rawMinY, y);
-      rawMaxY = Math.max(rawMaxY, y);
-    }
-
+  _fitProjectedSurface(rawMinX, rawMaxX, rawMinY, rawMaxY) {
     const axisPoints = [
       [0, 0, 0],
       [this.grid.xMin, 0, 0], [this.grid.xMax, 0, 0],
@@ -1576,9 +1572,9 @@ export default class Plot3D {
     const translateY = main.y + (main.height - (rawMaxY - rawMinY) * scale) / 2 - rawMinY * scale;
     this.mainTransform = { scale, translateX, translateY };
 
-    for (let index = 0; index < this.rawProjectedX.length; index += 1) {
-      const rawX = this.rawProjectedX[index];
-      const rawY = this.rawProjectedY[index];
+    for (let index = 0; index < this.projectedX.length; index += 1) {
+      const rawX = this.projectedX[index];
+      const rawY = this.projectedY[index];
       if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) {
         this.projectedX[index] = NaN;
         this.projectedY[index] = NaN;
@@ -1588,7 +1584,7 @@ export default class Plot3D {
       this.projectedY[index] = rawY * scale + translateY;
     }
 
-    this._buildPickBuckets();
+    this.pickBucketsValid = false;
   }
 
   _buildPickBuckets() {
@@ -1598,7 +1594,9 @@ export default class Plot3D {
     const bucketCount = this.pickBucketColumns * this.pickBucketRows;
     if (this.pickBucketHeads.length !== bucketCount) this.pickBucketHeads = new Int32Array(bucketCount);
     this.pickBucketHeads.fill(-1);
-    this.pickBucketNext.fill(-1);
+    if (this.pickBucketNext.length !== this.projectedX.length) {
+      this.pickBucketNext = new Int32Array(this.projectedX.length);
+    }
 
     for (let index = 0; index < this.projectedX.length; index += 1) {
       const x = this.projectedX[index];
@@ -1610,6 +1608,7 @@ export default class Plot3D {
       this.pickBucketNext[index] = this.pickBucketHeads[bucket];
       this.pickBucketHeads[bucket] = index;
     }
+    this.pickBucketsValid = true;
   }
 
   _colors() {
@@ -1717,7 +1716,9 @@ export default class Plot3D {
   }
 
   _drawSurface(ctx, colors) {
-    const { columns } = this.grid;
+    const { columns, rows } = this.grid;
+    const { x: strideX, y: strideY } = this.surfaceStride;
+    const renderColumns = this.cellMeanX.length;
     const [colorMinimum, colorMaximum] = this._colorRange();
     const range = Math.max(1e-12, colorMaximum - colorMinimum);
     ctx.save();
@@ -1727,10 +1728,10 @@ export default class Plot3D {
     for (let orderIndex = 0; orderIndex < this.cellOrder.length; orderIndex += 1) {
       const cellIndex = this.cellOrder[orderIndex];
       if (!this.cellValid[cellIndex]) continue;
-      const x0Index = this.cellX0[cellIndex];
-      const y0Index = this.cellY0[cellIndex];
-      const x1Index = this.cellX1[cellIndex];
-      const y1Index = this.cellY1[cellIndex];
+      const x0Index = (cellIndex % renderColumns) * strideX;
+      const y0Index = Math.floor(cellIndex / renderColumns) * strideY;
+      const x1Index = Math.min(columns - 1, x0Index + strideX);
+      const y1Index = Math.min(rows - 1, y0Index + strideY);
       const i0 = y0Index * columns + x0Index;
       const i1 = y0Index * columns + x1Index;
       const i2 = y1Index * columns + x1Index;
@@ -1743,7 +1744,7 @@ export default class Plot3D {
       const y2 = this.projectedY[i2];
       const x3 = this.projectedX[i3];
       const y3 = this.projectedY[i3];
-      if (![x0, y0, x1, y1, x2, y2, x3, y3].every(Number.isFinite)) continue;
+      if (!Number.isFinite(x0 + y0 + x1 + y1 + x2 + y2 + x3 + y3)) continue;
       const averageZ = this.cellValue[cellIndex];
       if (!Number.isFinite(averageZ)) continue;
       const t = clamp((averageZ - colorMinimum) / range, 0, 1);
@@ -1756,7 +1757,9 @@ export default class Plot3D {
       ctx.lineTo(x3, y3);
       ctx.closePath();
       ctx.fill();
-      ctx.stroke();
+      // Twice the projected area, from the diagonals. Avoid inking sub-pixel slivers.
+      const twiceArea = Math.abs((x2 - x0) * (y3 - y1) - (y2 - y0) * (x3 - x1));
+      if (twiceArea >= 8 || twiceArea < 0.01) ctx.stroke();
     }
     ctx.restore();
   }
@@ -2371,9 +2374,9 @@ export default class Plot3D {
     const transform = this.mainTransform;
     const key = `${layer.version}:${this.layerProjectionVersion}:${transform.scale}:${transform.translateX}:${transform.translateY}`;
     if (canCache && layer._mainProjection?.key === key) return layer._mainProjection;
-    const xPixels = canCache ? new Float32Array(layer.length) : null;
-    const yPixels = canCache ? new Float32Array(layer.length) : null;
     if (canCache) {
+      const xPixels = layer._mainProjection?.x ?? new Float32Array(layer.length);
+      const yPixels = layer._mainProjection?.y ?? new Float32Array(layer.length);
       const xs = layer.columns.x;
       const ys = layer.columns.y;
       const zs = layer.columns.z;
@@ -2573,30 +2576,74 @@ export default class Plot3D {
     if (panel === "main") ctx.rect(rect.x + 1, rect.y + 20, rect.width - 2, rect.height - 21);
     else ctx.rect(rect.x, rect.y, rect.width, rect.height);
     ctx.clip();
-    for (const layer of this.layers.values()) this._drawPointLayer(ctx, layer, panel);
+    let hasPoints = false;
+    for (const layer of this.layers.values()) {
+      if (!layer.style.visible || !layer.length) continue;
+      this._drawPointLayer(ctx, layer, panel);
+      hasPoints = true;
+    }
     ctx.restore();
+    return hasPoints;
   }
 
-  _drawOverlay(mask = OVERLAY_ALL) {
+  // Points stay on the overlay between cursor moves. Save only the pixels the
+  // cursor will cover so restoring a marker never requires repainting the cloud.
+  _preparePointOverlay(panel, pointsChanged, damage) {
+    const ctx = this.overlayContext;
+    let patch = this.pointPatches.get(panel);
+    if (pointsChanged || !patch) {
+      this._clearOverlayRegion(this.layout[panel]);
+      if (!this._drawPointLayers(ctx, panel)) {
+        this.pointPatches.delete(panel);
+        return;
+      }
+    } else if (patch.width) {
+      ctx.clearRect(patch.left / this.dpr, patch.top / this.dpr, patch.width / this.dpr, patch.height / this.dpr);
+      ctx.drawImage(patch.canvas, patch.left / this.dpr, patch.top / this.dpr, patch.width / this.dpr, patch.height / this.dpr);
+    }
+
+    if (!patch) {
+      patch = { canvas: document.createElement("canvas"), width: 0, height: 0 };
+      this.pointPatches.set(panel, patch);
+    }
+    if (!damage) {
+      patch.width = 0;
+      return;
+    }
+    const left = Math.floor(damage.x * this.dpr);
+    const top = Math.floor(damage.y * this.dpr);
+    const width = Math.ceil((damage.x + damage.width) * this.dpr) - left;
+    const height = Math.ceil((damage.y + damage.height) * this.dpr) - top;
+    if (!pointsChanged && left === patch.left && top === patch.top && width === patch.width && height === patch.height) return;
+    const canvas = patch.canvas;
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      this.pointPatches.delete(panel);
+      return;
+    }
+    context.clearRect(0, 0, width, height);
+    context.drawImage(this.overlayCanvas, left, top, width, height, 0, 0, width, height);
+    Object.assign(patch, { left, top, width, height });
+  }
+
+  _drawOverlay(mask, pointMask, layoutChanged) {
     const ctx = this.overlayContext;
     const colors = this._colors();
-    if (mask === OVERLAY_ALL) {
-      ctx.clearRect(0, 0, this.width, this.height);
-    } else {
-      if (mask & OVERLAY.MAIN) this._clearOverlayRegion(this.layout.main);
-      if (mask & OVERLAY.FRONT) this._clearOverlayRegion(this.layout.front);
-      if (mask & OVERLAY.RIGHT) this._clearOverlayRegion(this.layout.right);
-      if (mask & OVERLAY.TOP) this._clearOverlayRegion(this.layout.top);
-    }
+    if (layoutChanged || !this.layers.size) this.pointPatches.clear();
+    if (layoutChanged) ctx.clearRect(0, 0, this.width, this.height);
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
 
     if (mask & OVERLAY.MAIN) {
-      this._drawPointLayers(ctx, "main");
       const vertexIndex = this.cursor.yIndex * this.grid.columns + this.cursor.xIndex;
       const x = this.projectedX[vertexIndex];
       const y = this.projectedY[vertexIndex];
-      if (Number.isFinite(x) && Number.isFinite(y)) {
+      const visible = Number.isFinite(x) && Number.isFinite(y);
+      const damage = visible ? { x: x - 8, y: y - 8, width: 16, height: 16 } : null;
+      this._preparePointOverlay("main", pointMask & OVERLAY.MAIN, damage);
+      if (visible) {
         ctx.save();
         ctx.fillStyle = colors.accent;
         ctx.strokeStyle = colors.panel;
@@ -2610,8 +2657,8 @@ export default class Plot3D {
     }
 
     if ((mask & OVERLAY.FRONT) && this.panelGeometry.front) {
-      this._drawPointLayers(ctx, "front");
       const geometry = this.panelGeometry.front;
+      this._preparePointOverlay("front", pointMask & OVERLAY.FRONT, geometry.inner);
       ctx.save();
       ctx.beginPath();
       ctx.rect(geometry.inner.x, geometry.inner.y, geometry.inner.width, geometry.inner.height);
@@ -2635,8 +2682,8 @@ export default class Plot3D {
     }
 
     if ((mask & OVERLAY.RIGHT) && this.panelGeometry.right) {
-      this._drawPointLayers(ctx, "right");
       const geometry = this.panelGeometry.right;
+      this._preparePointOverlay("right", pointMask & OVERLAY.RIGHT, geometry.inner);
       ctx.save();
       ctx.beginPath();
       ctx.rect(geometry.inner.x, geometry.inner.y, geometry.inner.width, geometry.inner.height);
@@ -2660,8 +2707,8 @@ export default class Plot3D {
     }
 
     if ((mask & OVERLAY.TOP) && this.panelGeometry.top) {
-      this._drawPointLayers(ctx, "top");
       const geometry = this.panelGeometry.top;
+      this._preparePointOverlay("top", pointMask & OVERLAY.TOP, geometry.inner);
       const crossX = geometry.xTransform.map(this.cursor.x);
       const crossY = geometry.yTransform.map(this.cursor.y);
       ctx.save();
@@ -2928,6 +2975,7 @@ export default class Plot3D {
   }
 
   _pickMainVertex(x, y) {
+    if (!this.pickBucketsValid) this._buildPickBuckets();
     const main = this.layout.main;
     const centerColumn = clamp(Math.floor((x - main.x) / PICK_BUCKET_SIZE), 0, this.pickBucketColumns - 1);
     const centerRow = clamp(Math.floor((y - main.y) / PICK_BUCKET_SIZE), 0, this.pickBucketRows - 1);
